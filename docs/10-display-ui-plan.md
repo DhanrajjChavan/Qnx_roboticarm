@@ -192,6 +192,9 @@ Sticks do nothing in menus (so the arm cannot move while editing).
   S_UP = 64 (shoulder vertical), E_STRAIGHT = 90 (elbow straight), W_STRAIGHT = 87 (wrist 1 straight). Each joint has a
   DIR_* sign (+1 = a larger angle leans the link to the right of the drawing); the signs are a guess until the owner checks.
 - Joint angles on screen are shown in whole degrees.
+- 2026-10-23 owner check: wrist 1 moved opposite to the drawing and the D-pad. A larger wrist 1 angle moves the real
+  wrist DOWN, so `DIR_W` is now -1 and servotest's key table swaps Z/C (D-pad up = Z = angle down = wrist up).
+  Limits and speeds unchanged; recordings store angles, so old recordings still replay the same.
 
 ## All UI pages finished (2026-10-23)
 Files: src/ui.c (drawing), src/ui.h (state + Settings row model), tools/uitest/uidash.c (screen program),

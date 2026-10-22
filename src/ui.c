@@ -252,7 +252,7 @@ static void joint_bar(gfx_t *g, const ui_state_t *s, int j, int x, int y, int w)
 #define W_STRAIGHT  87.0f
 #define DIR_S       1.0f
 #define DIR_E       1.0f
-#define DIR_W       1.0f
+#define DIR_W       -1.0f       /* flipped 2026-10-23: owner saw the real wrist 1 move opposite to the drawing */
 #define L1          80.0f
 #define L2          70.0f
 #define L3          30.0f

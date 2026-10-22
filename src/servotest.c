@@ -194,7 +194,7 @@ static const KeyBinding KEYS[] = {
     {'O', BASE_AXIS, -1},   {'P', BASE_AXIS, +1},
     {'S', AX_SHOULDER, +1}, {'W', AX_SHOULDER, -1},
     {'Q', AX_ELBOW, +1},    {'E', AX_ELBOW, -1},
-    {'Z', AX_WRIST1, +1},   {'C', AX_WRIST1, -1},
+    {'Z', AX_WRIST1, -1},   {'C', AX_WRIST1, +1},   /* owner 2026-10-23: a larger angle moves the real wrist down */
     {'A', AX_WRIST2, +1},   {'D', AX_WRIST2, -1},
     {'X', AX_GRIPPER, +1},  {'V', AX_GRIPPER, -1},
 };
