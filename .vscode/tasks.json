@@ -30,11 +30,19 @@
 			}
 		},
 		{
+			"label": "QNX: stop controller on Pi",
+			"type": "shell",
+			"command": "ssh -t -o MACs=hmac-sha2-256 qnxuser@169.254.251.3 \"sudo slay -f servotest; true\"",
+			"options": { "cwd": "${workspaceFolder}" },
+			"problemMatcher": []
+		},
+		{
 			"label": "QNX: deploy to Pi",
 			"type": "shell",
 			"command": "scp -o MACs=hmac-sha2-256 build\\aarch64le-debug\\servotest qnxuser@169.254.251.3:servotest",
 			"options": { "cwd": "${workspaceFolder}" },
-			"dependsOn": "QNX: build (aarch64le)",
+			"dependsOn": ["QNX: build (aarch64le)", "QNX: stop controller on Pi"],
+			"dependsOrder": "sequence",
 			"problemMatcher": []
 		},
 		{
@@ -43,6 +51,20 @@
 			"command": "ssh -t -o MACs=hmac-sha2-256 qnxuser@169.254.251.3 \"chmod +x servotest && sudo ./servotest -g\"",
 			"options": { "cwd": "${workspaceFolder}" },
 			"dependsOn": "QNX: deploy to Pi",
+			"problemMatcher": []
+		},
+		{
+			"label": "QNX: watch controller log (Pi)",
+			"type": "shell",
+			"command": "ssh -t -o MACs=hmac-sha2-256 qnxuser@169.254.251.3 \"tail -f /data/home/qnxuser/servotest.log\"",
+			"options": { "cwd": "${workspaceFolder}" },
+			"problemMatcher": []
+		},
+		{
+			"label": "QNX: pad mapping test (guided)",
+			"type": "shell",
+			"command": "ssh -t -o MACs=hmac-sha2-256 qnxuser@169.254.251.3 \"sudo sh /data/home/qnxuser/padmap.sh\"",
+			"options": { "cwd": "${workspaceFolder}" },
 			"problemMatcher": []
 		},
 		{

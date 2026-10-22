@@ -5,8 +5,8 @@ Both files live in the **working directory the program is started from** (normal
 ## `arm_state.txt` — settings kept across restarts
 One text line:
 ```
-ARMSTATE1 <speedLevel> <shoulder> <elbow> <wrist1> <wrist2> <gripper> <baseSteps>
-ARMSTATE1 5 90.0 60.0 80.0 60.0 63.0 0
+ARMSTATE2 <speedLevel> <shoulder (2-servo pair)> <elbow (ch 2)> <wrist1> <wrist2> <gripper> <baseSteps>
+ARMSTATE2 5 60.0 90.0 80.0 60.0 63.0 0
 ```
 - Written by `persist_thread` (checks every 0.5 s; saves when the values were unchanged for a full interval
   and differ from the file) and once more on clean exit. Write is atomic (temp file + `fsync` + `rename`).
@@ -27,5 +27,20 @@ Because the base has no encoder, recordings are only valid if the base starts at
 when recorded. Persisting `baseSteps` keeps this true across program restarts, **but not if the base is
 turned by hand while the program is off.**
 
+## `arm_config.txt` — settings from the screen (added 2026-10-23)
+Written only by **Save all settings** on the Settings page (atomic: temp file + rename). Missing file = factory values.
+```
+ARMCFG1
+joint <i> <lo> <hi> <home> <maxdps>      (i = 0 shoulder pair, 1 elbow, 2 wrist 1, 3 wrist 2, 4 gripper)
+gripper <grip_stop> <close_speed> <backoff> <hold_s>
+base <on 0/1> <lo_steps> <hi_steps> <max_steps_per_s> <steps_per_deg>
+```
+Loaded at start (`cfg_load`) and **clamped to the factory values in the code** (limits only narrower, speeds only lower),
+so a bad file can never widen a limit. Factory defaults for the new items: grip stop 40°, close speed 30°/s, back-off 2°,
+max closing time 3 s, base soft limits off (-4000..4000 steps), steps/degree not set. Delete the file to go back to factory.
+
 ## Backing up
-Copy both files off the Pi (`pscp`) before experimenting; they are small.
+Copy the files off the Pi (`pscp`) before experimenting; they are small.
+
+## Old formats (before 2026-10-23)
+ARMSTATE1 files and ARM1 recordings stored the 1-servo joint first. Both are still read and converted (columns 0 and 1 swapped); new files are written as ARMSTATE2 / ARM2. The known-good controller binary in backups/known-good-controller-2026-10-15 cannot read ARM2 recordings. Copies of the files from before the change are in backups/2026-10-23-before-swap/.

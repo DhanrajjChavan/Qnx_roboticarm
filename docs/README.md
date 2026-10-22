@@ -20,6 +20,9 @@ its settings across restarts. Code is edited and cross-compiled on Windows and c
 | [06-pi-system-notes.md](06-pi-system-notes.md) | the Pi's QNX image, accounts, filesystem layout, diagnostics commands |
 | [07-status-and-todo.md](07-status-and-todo.md) | what works, what is untested/broken, next steps |
 | [08-llm-working-rules.md](08-llm-working-rules.md) | **rules for any AI agent editing this project** (read before changing code) |
+| [09-checklist.md](09-checklist.md) | **what is done and what is pending** (start here for status) |
+| [10-display-ui-plan.md](10-display-ui-plan.md) | plan for the 7" HDMI display, on-screen UI, mode/limits menus by gamepad |
+| [11-priority-roadmap.md](11-priority-roadmap.md) | **owner's priorities and next steps (RTOS, e-stop, limits, display, gripper, calibration)** — shown at every session start |
 
 ## Repository layout
 ```
@@ -29,6 +32,8 @@ servotest/
   Makefile          QNX build (qcc), default PLATFORM=aarch64le
   .vscode/tasks.json  build / deploy / run tasks
   docs/             this documentation
+  tools/            throwaway Pi diagnostics (hapticprobe, usbrumble, nsrumble); build: qcc -Vgcc_ntoaarch64le -o X X.c -lhiddi (usbrumble: -lusbdi)
+  backups/          dated copies of the project (+ Pi data when reachable)
   build/            compiler output (generated)
 ```
 (The Windows folder is `D:\CodeLekho\projects\robotic arm\c\servotest`. It is not a git repository.)
@@ -36,7 +41,7 @@ servotest/
 ## Tech stack at a glance
 - Language: C (GNU C, QNX `qcc`), no external libraries beyond QNX: `-lm -lsocket -lhiddi`
 - OS: QNX Neutrino / SDP 8.0 on Raspberry Pi 4B (aarch64le), host: Windows 11
-- Buses: I2C1 (PCA9685 servo driver, ADS1115 ADC), SPI0 (TFT), memory-mapped GPIO (stepper, TFT control)
+- Buses: I2C1 (PCA9685 servo driver), SPI0 (TFT), memory-mapped GPIO (stepper, TFT control)
 - Input: USB HID gamepads via `io-hid` / `libhiddi`; also keyboard, serial, UDP
 - Real-time: SCHED_FIFO threads (stepper 50, control 40), 100 Hz control loop
 

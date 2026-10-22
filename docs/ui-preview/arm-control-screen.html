@@ -1,0 +1,1186 @@
+<title>Arm Control Screen</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oxanium:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap">
+<style>
+/* Layout: a 1024x600 device screen (the Waveshare 7" panel) scaled to fit, with a control legend underneath.
+   Single dark theme by design: black workshop panel, warm white type, safety orange as the one accent. */
+:root {
+  --ink: #0c0b0a;          /* screen black, slightly warm */
+  --panel: #161412;        /* raised surfaces */
+  --panel-2: #1e1b18;
+  --rule: #2e2a26;         /* hairlines, tracks */
+  --mute: #8d857c;         /* secondary text */
+  --paper: #f4efe8;        /* warm white */
+  --orange: #ff7a1a;       /* the accent */
+  --orange-dim: #5a2c0e;   /* allowed-range fill */
+  --ok: #57d68d;
+  --warn: #f2d14b;
+  --stop: #ff3b30;
+  --page: #070605;
+  --display: "Oxanium", "Bahnschrift", "DIN Alternate", "Arial Narrow", sans-serif;
+  --body: "IBM Plex Sans Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+html, body { height: auto; }
+body {
+  background: var(--page);
+  color: var(--paper);
+  font-family: var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 32px;
+}
+.wrap { max-width: 1060px; margin: 0 auto; display: grid; gap: 18px; }
+.intro { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; }
+.intro h1 { font-family: var(--display); font-weight: 700; font-size: 1.35rem; letter-spacing: .04em; margin: 0; text-wrap: balance; }
+.intro h1 b { color: var(--orange); font-weight: 700; }
+.intro p { margin: 0; color: var(--mute); font-size: .92rem; max-width: 62ch; }
+
+/* ---------- device frame + scaling ---------- */
+.bezel {
+  background: #000; border-radius: 18px; padding: 14px;
+  box-shadow: 0 0 0 1px #2a2622, 0 30px 60px -30px rgba(255,122,26,.25);
+}
+.fit { position: relative; width: 100%; overflow: hidden; border-radius: 6px; }
+.screen {
+  position: absolute; left: 0; top: 0; width: 1024px; height: 600px; transform-origin: 0 0;
+  background: var(--ink); color: var(--paper); overflow: hidden;
+  display: grid; grid-template-rows: 52px 34px 1fr 36px; font-family: var(--body);
+}
+
+/* ---------- tab strip ---------- */
+.tabs { display: flex; align-items: stretch; padding: 0 18px; border-bottom: 1px solid var(--rule); background: #100e0d; }
+.tab { font-family: var(--display); font-weight: 600; font-size: 12.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--mute); padding: 0 14px; display: flex; align-items: center; border-bottom: 3px solid transparent; cursor: pointer; }
+.tab:hover { color: var(--paper); }
+.tab.on { color: var(--paper); border-bottom-color: var(--orange); }
+.tabs .grow { flex: 1; }
+.tabhint { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--mute); }
+
+/* ---------- motor settings ---------- */
+.settings { display: grid; grid-template-columns: 186px 1fr 300px; gap: 14px; height: 100%; min-height: 0; }
+.mtabs { display: grid; gap: 5px; align-content: start; }
+.mtab { background: var(--panel); border: 1px solid var(--rule); padding: 7px 12px; display: grid; gap: 1px; }
+.mtab span { font-family: var(--display); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; font-size: 13.5px; }
+.mtab small { font-family: var(--mono); font-size: 11px; color: var(--mute); }
+.mtab.on { border: 2px solid var(--paper); padding: 6px 11px; }
+.mtab.on span { color: var(--orange); }
+
+/* ---------- top bar ---------- */
+.top { display: flex; align-items: center; gap: 18px; padding: 0 18px; border-bottom: 1px solid var(--rule); background: var(--ink); }
+.brand { font-family: var(--display); font-weight: 800; font-size: 20px; letter-spacing: .08em; display: flex; align-items: center; gap: 10px; }
+.brand .sq { width: 14px; height: 14px; background: var(--orange); display: inline-block; }
+.brand small { font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--mute); letter-spacing: .02em; }
+.modechip { font-family: var(--display); font-weight: 700; font-size: 15px; letter-spacing: .14em; padding: 6px 14px; border: 2px solid var(--paper); display: flex; align-items: center; gap: 8px; min-width: 132px; justify-content: center; }
+.modechip.learn { background: var(--orange); border-color: var(--orange); color: #120800; }
+.modechip.auto { border-color: var(--orange); color: var(--orange); }
+.modechip.estop { background: var(--stop); border-color: var(--stop); color: #fff; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.modechip.learn .dot { animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .15; } }
+.speed { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--mute); }
+.segs { display: flex; gap: 3px; }
+.segs i { width: 9px; height: 16px; background: var(--rule); display: block; }
+.segs i.on { background: var(--orange); }
+.top .grow { flex: 1; }
+.pill { font-family: var(--mono); font-size: 11.5px; padding: 4px 8px; border: 1px solid var(--rule); color: var(--paper); display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.pill .led { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.pill.warn .led { background: var(--warn); }
+.pill.bad .led { background: var(--stop); }
+.unsaved { font-family: var(--mono); font-size: 11px; color: #120800; background: var(--warn); padding: 3px 7px; }
+
+/* ---------- main area ---------- */
+.main { position: relative; padding: 14px 16px; min-height: 0; }
+.sect-title { font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: .2em; color: var(--mute); text-transform: uppercase; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+.card { background: var(--panel); border: 1px solid var(--rule); padding: 12px 14px; }
+
+.dash { display: grid; grid-template-columns: 404px 1fr; gap: 14px; height: 100%; }
+.dash-left { display: grid; grid-template-rows: 1fr auto; gap: 14px; min-height: 0; }
+.armcard { position: relative; padding: 10px 12px; }
+.armcard canvas { display: block; width: 378px; height: 222px; }
+.basecard { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: center; }
+.basecard .big { font-family: var(--mono); font-weight: 600; font-size: 28px; line-height: 1; }
+.basecard .big small { font-size: 13px; color: var(--mute); font-weight: 400; margin-left: 4px; }
+.kv { font-family: var(--mono); font-size: 11.5px; color: var(--mute); display: grid; gap: 3px; margin-top: 6px; }
+.kv b { color: var(--paper); font-weight: 500; }
+
+.joints { display: grid; gap: 8px; align-content: start; }
+.jrow { display: grid; grid-template-columns: 92px 92px 1fr; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--rule); padding: 6px 14px; }
+.jname { font-family: var(--display); font-weight: 600; font-size: 14px; letter-spacing: .1em; text-transform: uppercase; }
+.jname small { display: block; font-family: var(--mono); font-weight: 400; font-size: 10.5px; letter-spacing: 0; color: var(--mute); text-transform: none; margin-top: 2px; }
+.jval { font-family: var(--mono); font-weight: 600; font-size: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.jval small { font-size: 13px; color: var(--mute); font-weight: 400; }
+.track { position: relative; height: 26px; }
+.track .rail { position: absolute; left: 0; right: 0; top: 11px; height: 4px; background: var(--rule); }
+.track .range { position: absolute; top: 8px; height: 10px; background: var(--orange-dim); }
+.track .fac { position: absolute; top: 4px; width: 1px; height: 18px; background: var(--mute); }
+.track .home { position: absolute; top: 9px; width: 8px; height: 8px; margin-left: -4px; border: 2px solid var(--paper); border-radius: 50%; background: var(--ink); }
+.track .cur { position: absolute; top: 2px; width: 3px; height: 22px; margin-left: -1.5px; background: var(--orange); box-shadow: 0 0 10px rgba(255,122,26,.7); }
+.track .grip { position: absolute; top: 0; height: 26px; width: 0; border-left: 2px dashed var(--paper); }
+.track .ticks { position: absolute; left: 0; right: 0; top: 19px; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 9px; color: var(--mute); }
+.scale-legend { display: flex; gap: 14px; font-family: var(--mono); font-size: 10.5px; color: var(--mute); align-items: center; margin-top: 2px; flex-wrap: wrap; }
+.scale-legend span { display: inline-flex; gap: 6px; align-items: center; }
+.sw { width: 14px; height: 8px; display: inline-block; }
+
+.statusrow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+
+/* ---------- lists (menus and settings) ---------- */
+.split { display: grid; grid-template-columns: 1fr 360px; gap: 14px; height: 100%; min-height: 0; }
+.list { display: grid; gap: 4px; align-content: start; overflow: hidden; }
+.group { font-family: var(--display); font-weight: 600; font-size: 11px; letter-spacing: .2em; color: var(--orange); text-transform: uppercase; margin: 8px 0 2px; }
+.group:first-child { margin-top: 0; }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 7px 12px; background: var(--panel); border: 1px solid var(--rule); min-height: 34px; }
+.row .lbl { font-size: 14.5px; }
+.row .lbl small { display: block; color: var(--mute); font-size: 11.5px; margin-top: 1px; }
+.row .val { font-family: var(--mono); font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.row .val .arw { color: var(--mute); font-weight: 400; }
+.row.sel { background: var(--orange); border-color: var(--orange); color: #120800; }
+.row.sel .lbl small, .row.sel .val .arw { color: #4a2205; }
+.row.action .val { font-family: var(--display); font-size: 12px; letter-spacing: .14em; }
+.row.dis { opacity: .5; }
+.row .tag { font-family: var(--mono); font-size: 10.5px; padding: 2px 6px; border: 1px solid currentColor; }
+.changed { color: var(--warn); }
+.row.sel .changed { color: #120800; text-decoration: underline; }
+
+.detail { display: grid; gap: 12px; align-content: start; }
+.detail p { margin: 0; color: var(--mute); font-size: 13px; line-height: 1.45; }
+.detail .note { border-left: 3px solid var(--warn); padding: 6px 10px; background: var(--panel-2); color: var(--paper); font-size: 12.5px; line-height: 1.45; }
+.detail .note.stop { border-left-color: var(--stop); }
+
+/* mode cards */
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.mcard { background: var(--panel); border: 2px solid var(--rule); padding: 18px; display: grid; gap: 10px; min-height: 220px; align-content: start; }
+.mcard h3 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 26px; letter-spacing: .1em; }
+.mcard p { margin: 0; color: var(--mute); font-size: 13.5px; line-height: 1.45; }
+.mcard .meta { font-family: var(--mono); font-size: 12px; color: var(--paper); margin-top: auto; }
+.mcard.sel { border-color: var(--orange); background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--orange); }
+.mcard.sel h3 { color: var(--orange); }
+.mcard.active::after { content: "ACTIVE"; font-family: var(--display); font-size: 11px; letter-spacing: .2em; color: #120800; background: var(--paper); padding: 2px 8px; justify-self: start; }
+
+/* task table */
+.ttable { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ttable th { text-align: left; font-weight: 500; color: var(--mute); font-size: 10.5px; letter-spacing: .08em; padding: 4px 6px; border-bottom: 1px solid var(--rule); }
+.ttable td { padding: 5px 6px; border-bottom: 1px solid var(--panel-2); }
+.ttable td.n { text-align: right; }
+.loadbar { height: 6px; background: var(--rule); position: relative; width: 70px; }
+.loadbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--orange); }
+
+/* menu overlay */
+.menu { position: absolute; inset: 0; background: rgba(5,4,3,.72); display: grid; grid-template-columns: 330px 1fr; }
+.menu .panel { background: var(--ink); border-right: 2px solid var(--orange); padding: 16px; display: grid; gap: 6px; align-content: start; }
+.menu .panel .row { min-height: 42px; }
+.menu .panel .row .lbl { font-family: var(--display); font-weight: 600; letter-spacing: .08em; font-size: 15px; text-transform: uppercase; }
+.menu .side { padding: 22px; color: var(--mute); font-size: 13px; align-self: end; }
+
+/* overlays */
+.toast { position: absolute; right: 16px; bottom: 12px; background: var(--paper); color: #120800; font-family: var(--mono); font-size: 12.5px; padding: 8px 12px; max-width: 520px; }
+.toast[hidden] { display: none; }
+.confirm { position: absolute; inset: 0; background: rgba(5,4,3,.8); display: grid; place-items: center; }
+.confirm .box { background: var(--ink); border: 2px solid var(--warn); padding: 22px 26px; width: 520px; display: grid; gap: 10px; }
+.confirm h3 { margin: 0; font-family: var(--display); font-size: 20px; letter-spacing: .08em; color: var(--warn); }
+.confirm p { margin: 0; color: var(--paper); font-size: 14px; line-height: 1.5; }
+.estop { position: absolute; inset: 0; background: repeating-linear-gradient(135deg, #2a0705 0 22px, #1a0403 22px 44px); display: grid; place-items: center; }
+.estop .box { background: var(--stop); color: #fff; padding: 24px 30px; width: 640px; display: grid; gap: 8px; box-shadow: 0 0 0 6px #000; }
+.estop h2 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 40px; letter-spacing: .1em; }
+.estop p { margin: 0; font-size: 15px; line-height: 1.45; }
+.estop .mono { font-family: var(--mono); font-size: 12.5px; background: rgba(0,0,0,.25); padding: 8px 10px; }
+
+/* bottom hint bar */
+.bottom { display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid var(--rule); font-size: 12.5px; color: var(--mute); background: var(--ink); }
+.hint { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.btn-glyph { font-family: var(--display); font-weight: 700; font-size: 10.5px; letter-spacing: .06em; color: var(--paper); border: 1px solid var(--paper); padding: 1px 5px; min-width: 18px; text-align: center; }
+.btn-glyph.round { border-radius: 50%; min-width: 0; width: 18px; height: 18px; padding: 0; display: inline-grid; place-items: center; }
+.bottom .grow { flex: 1; }
+.previewtag { font-family: var(--mono); font-size: 10.5px; color: var(--orange); letter-spacing: .06em; }
+
+/* ---------- controls under the device ---------- */
+.controls { display: grid; grid-template-columns: auto 1fr; gap: 18px 28px; align-items: start; background: #0e0c0b; border: 1px solid #221f1c; padding: 16px; }
+.pad { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); gap: 4px; }
+.vb { font-family: var(--display); font-weight: 700; font-size: 12px; letter-spacing: .08em; color: var(--paper); background: var(--panel); border: 1px solid #3a352f; cursor: pointer; padding: 0 10px; height: 44px; min-width: 44px; }
+.vb:hover { border-color: var(--orange); }
+.vb:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.vb:active { background: var(--orange); color: #120800; }
+.vb.stop { background: var(--stop); border-color: var(--stop); color: #fff; }
+.vbrow { display: flex; flex-wrap: wrap; gap: 8px; }
+.keys { display: grid; gap: 10px; min-width: 0; }
+.keys h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: .2em; color: var(--mute); text-transform: uppercase; }
+.legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 18px; font-size: 13px; color: var(--mute); }
+.legend kbd { font-family: var(--mono); font-size: 11.5px; color: var(--paper); border: 1px solid #3a352f; padding: 1px 6px; margin-right: 6px; background: var(--panel); }
+
+
+/* ---------- how-to strip, mode line, help overlay ---------- */
+.howto { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; background: #0e0c0b; border: 1px solid #221f1c; padding: 14px; }
+.step > b { font-family: var(--display); font-weight: 800; font-size: 22px; color: #120800; background: var(--orange); width: 34px; height: 34px; display: grid; place-items: center; }
+.step h3 { margin: 0 0 4px; font-family: var(--display); font-weight: 700; font-size: 15px; letter-spacing: .06em; }
+.step p { margin: 0; color: var(--mute); font-size: 13.5px; line-height: 1.5; }
+.step kbd, .moreKeys kbd { font-family: var(--mono); font-size: 11.5px; color: var(--paper); border: 1px solid #3a352f; padding: 0 5px; background: var(--panel); }
+.moreKeys summary { cursor: pointer; font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: .2em; color: var(--mute); text-transform: uppercase; }
+.moreKeys summary { grid-column: 1 / -1; }
+.moreKeys[open] summary { margin-bottom: 4px; }
+@media (max-width: 760px) { .howto { grid-template-columns: 1fr; } }
+.modeline { font-size: 14px; padding: 8px 12px; background: var(--panel-2); border: 1px solid var(--rule); display: flex; gap: 10px; align-items: center; }
+.modeline b { font-family: var(--display); letter-spacing: .1em; }
+.modeline.learn { background: var(--orange); color: #120800; border-color: var(--orange); }
+.modeline.auto { border-color: var(--orange); }
+.helpov { position: absolute; inset: 0; background: rgba(5,4,3,.9); display: grid; place-items: center; }
+.helpov .box { background: var(--ink); border: 2px solid var(--orange); width: 760px; padding: 22px 26px; display: grid; gap: 14px; }
+.helpov h2 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 24px; letter-spacing: .08em; }
+.helpov h2 span { color: var(--orange); }
+.helpov .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; font-size: 14px; }
+.helpov .cols div { display: grid; grid-template-columns: 150px 1fr; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--panel-2); }
+.helpov .cols span:first-child { font-family: var(--display); font-weight: 600; letter-spacing: .06em; color: var(--paper); }
+.helpov .cols span:last-child { color: var(--mute); }
+.helpov p { margin: 0; color: var(--mute); font-size: 13px; }
+
+/* ---------- real gamepad panel ---------- */
+.padpanel { display: grid; gap: 12px; background: #0e0c0b; border: 1px solid #221f1c; padding: 16px; }
+.padhead { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.padhead h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: .2em; color: var(--mute); text-transform: uppercase; }
+.padstatus { font-family: var(--mono); font-size: 12.5px; color: var(--paper); display: inline-flex; gap: 8px; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.padstatus .led { width: 9px; height: 9px; border-radius: 50%; background: var(--rule); flex: none; }
+.padstatus.on .led { background: var(--ok); }
+.padstatus.blocked .led { background: var(--stop); }
+.raw { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; font-family: var(--mono); font-size: 11.5px; color: var(--mute); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips i { font-style: normal; min-width: 24px; text-align: center; padding: 2px 4px; border: 1px solid #3a352f; color: var(--mute); }
+.chips i.on { background: var(--orange); border-color: var(--orange); color: #120800; }
+.axes { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.axis { display: inline-flex; gap: 6px; align-items: center; }
+.axis .bar { width: 70px; height: 8px; background: var(--rule); position: relative; }
+.axis .bar b { position: absolute; top: -2px; width: 3px; height: 12px; background: var(--orange); margin-left: -1.5px; }
+.maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.mapbtn { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-family: var(--mono); font-size: 12px; color: var(--paper); background: var(--panel); border: 1px solid #3a352f; padding: 7px 10px; cursor: pointer; text-align: left; }
+.mapbtn:hover { border-color: var(--orange); }
+.mapbtn:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.mapbtn.learn { background: var(--orange); color: #120800; border-color: var(--orange); }
+.mapbtn span { color: var(--mute); }
+.mapbtn.learn span { color: #4a2205; }
+.padnote { margin: 0; font-size: 12.5px; color: var(--mute); max-width: 80ch; }
+@media (max-width: 640px) { .controls { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .modechip.learn .dot { animation: none; } }
+</style>
+
+<div class="wrap">
+  <div class="intro">
+    <h1>Arm Control Screen <b>/</b> 7" display preview</h1>
+    <p>What the arm's 7" screen will show (1024 × 600). The arm here is simulated. Click the screen once, then use your controller or the keyboard. Press <b>H</b> any time for help.</p>
+  </div>
+
+  <div class="bezel">
+    <div class="fit" id="fit">
+      <div class="screen" id="screen" tabindex="-1" aria-label="Arm control screen preview">
+        <header class="top" id="top"></header>
+        <nav class="tabs" id="tabs" aria-label="Pages"></nav>
+        <main class="main" id="main"></main>
+        <footer class="bottom" id="bottom"></footer>
+      </div>
+    </div>
+  </div>
+
+  <section class="howto" aria-label="How to use this preview">
+    <div class="step"><b>1</b><div><h3>Pick a mode</h3><p>Press <kbd>M</kbd> (BACK on the controller) to open the menu. Choose <b>Mode</b>, then Manual, Learn or Auto with <kbd>Enter</kbd> (A).</p></div></div>
+    <div class="step"><b>2</b><div><h3>Drive the arm</h3><p>On the Dashboard the sticks move the arm. Keyboard: <kbd>W A S D</kbd> left stick, <kbd>I J K L</kbd> right stick, <kbd>↑ ↓</kbd> wrist 1, <kbd>Z</kbd> close and <kbd>X</kbd> open the gripper.</p></div></div>
+    <div class="step"><b>3</b><div><h3>Record, then replay</h3><p>In Learn every move is recorded and drawn as a dotted trail. Switch to Auto and the arm replays your recording in a loop.</p></div></div>
+  </section>
+
+  <details class="controls moreKeys">
+    <summary>On-screen buttons and all keys</summary>
+    <div class="pad">
+      <span></span><button class="vb" id="vb-up" data-b="up" aria-label="D-pad up">▲</button><span></span>
+      <button class="vb" id="vb-left" data-b="left" aria-label="D-pad left">◀</button><span></span><button class="vb" id="vb-right" data-b="right" aria-label="D-pad right">▶</button>
+      <span></span><button class="vb" id="vb-down" data-b="down" aria-label="D-pad down">▼</button><span></span>
+    </div>
+    <div class="keys">
+      <div class="vbrow">
+        <button class="vb" id="vb-a" data-b="a">A · SELECT</button>
+        <button class="vb" id="vb-b" data-b="b">B · BACK</button>
+        <button class="vb" id="vb-back" data-b="back">BACK · MENU</button>
+        <button class="vb" id="vb-start" data-b="start">START · STOP</button>
+        <button class="vb" id="vb-lb" data-b="lb">LB · SLOWER / PREV</button>
+        <button class="vb" id="vb-rb" data-b="rb">RB · FASTER / NEXT</button>
+        <button class="vb stop" id="vb-estop" data-b="estop">E-STOP BUTTON</button>
+        <button class="vb" id="vb-reset" data-b="reset">START+BACK 2 s · RESET</button>
+      </div>
+      <div class="legend">
+        <div><kbd>↑ ↓ ← →</kbd>D-pad · move in menus</div>
+        <div><kbd>Enter</kbd>A · select / confirm</div>
+        <div><kbd>Esc</kbd>B · back / cancel</div>
+        <div><kbd>M</kbd>BACK · open the menu</div>
+        <div><kbd>Space</kbd>START · stop motion</div>
+        <div><kbd>[</kbd><kbd>]</kbd>LB / RB · speed, or motor on Settings</div>
+        <div><kbd>W A S D</kbd>left stick · base, shoulder</div>
+        <div><kbd>I J K L</kbd>right stick · elbow, wrist 2</div>
+        <div><kbd>↑ ↓</kbd>wrist 1 (on the Dashboard)</div>
+        <div><kbd>Z</kbd><kbd>X</kbd>gripper close / open</div>
+        <div><kbd>Shift</kbd>with ← → · steps of 5</div>
+        <div><kbd>E</kbd>e-stop · <kbd>R</kbd> reset</div>
+        <div><kbd>H</kbd>help on the screen</div>
+      </div>
+    </div>
+  </details>
+
+  <section class="padpanel" aria-label="Real gamepad">
+    <div class="padhead">
+      <h2>Real controller</h2>
+      <span class="padstatus" id="padstatus"><span class="led"></span><span id="padtext">Plug the controller into this computer and press any button on it.</span></span>
+    </div>
+    <div class="raw">
+      <span>buttons</span><div class="chips" id="padbtns"><i>-</i></div>
+      <span>axes</span><div class="axes" id="padaxes"><span>-</span></div>
+    </div>
+    <div class="padhead"><h2>Button mapping</h2><button class="mapbtn" id="mapreset" style="flex:none">Reset to standard</button></div>
+    <div class="maps" id="maps"></div>
+    <p class="padnote">Choose an action, then press the button you want for it. The D-pad also works through the left stick or a hat switch. The mapping is remembered in this browser.</p>
+  </section>
+</div>
+
+<script>
+(() => {
+  /* ---------- model ---------- */
+  const FACT = { shoulder: [10, 110, 60], elbow: [10, 180, 90], wrist1: [10, 180, 80], wrist2: [10, 180, 60], gripper: [10, 120, 63] };
+  const JOINTS = [
+    { k: 'shoulder', n: 'Shoulder', ch: 'ch 0 + 1 mirrored' },
+    { k: 'elbow', n: 'Elbow', ch: 'ch 2' },
+    { k: 'wrist1', n: 'Wrist 1', ch: 'ch 3' },
+    { k: 'wrist2', n: 'Wrist 2', ch: 'ch 4' },
+    { k: 'gripper', n: 'Gripper', ch: 'ch 5' },
+  ];
+  const REC_SAMPLES = 842;             /* the path saved on the Pi */
+  const REC_SECONDS = REC_SAMPLES * 0.02;
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  const FSPEED = { shoulder: 90, elbow: 90, wrist1: 150, wrist2: 180, gripper: 150 };   /* deg/s, from servotest.c */
+  const FMOTOR = () => Object.fromEntries(JOINTS.map(j => [j.k, { home: FACT[j.k][2], speed: FSPEED[j.k], ramp: 0.25, invert: false, trim: 0 }]));
+  const MOTORS = [...JOINTS.map(j => ({ k: j.k, n: j.n })), { k: 'base', n: 'Base' }];
+  const saved = {
+    lim: { shoulder: [10, 110], elbow: [10, 180], wrist1: [10, 180], wrist2: [10, 180], gripper: [10, 120] },
+    motor: FMOTOR(), baseSpeed: 400, baseAccel: 800, baseInvert: false, stepsPerDeg: 0,
+    baseOn: false, baseMin: -4000, baseMax: 4000,
+    gripStop: 40, closeSpeed: 30, fineStep: 1, backoff: 2, closeLimit: 3,
+    profile: 0, dead: 40, minSpeed: 15, trigOn: 110, invertY: false,
+    safeSet: false, safeSpeed: 20, estopAction: 0,
+  };
+  const S = {
+    page: 'dash', menu: false, menuIdx: 0, mode: 'MANUAL', speed: 5, estop: false,
+    pos: { shoulder: 59.0, elbow: 58.5, wrist1: 172.9, wrist2: 93.3, gripper: 120.0 },
+    base: 2344, rec: REC_SAMPLES, t: 0, sel: {}, cfg: clone(saved), confirm: null, motorTab: 0,
+    path: [], recAcc: 0, gripMsg: false, help: true,
+    estopAt: null, up: 24 * 60 + 12,
+  };
+  const anchor = clone(S.pos);
+  try { if (localStorage.getItem('armui.helpSeen')) S.help = false; } catch (e) { /* storage unavailable */ }
+  const pathLen = () => S.path.length >= 10 ? S.path.length : REC_SAMPLES;
+  const pathSec = () => (pathLen() * 0.02).toFixed(1);
+  const KEYHELD = {};
+
+  const PAGES = [
+    { id: 'dash', n: 'Dashboard', d: 'Live state of the arm' },
+    { id: 'mode', n: 'Mode', d: 'Manual, Learn or Auto' },
+    { id: 'settings', n: 'Settings', d: 'Limits, home, speed and direction for each motor' },
+    { id: 'controller', n: 'Controller', d: 'Pad profile, dead zone, triggers' },
+    { id: 'safety', n: 'Safety', d: 'E-stop button and safe pose' },
+    { id: 'system', n: 'System & tasks', d: 'Network, files, RTOS task monitor' },
+  ];
+  const PROFILES = ['Blitz Tri-Mode · 0d22:0c31', 'Ares Wired · 2563:057a'];
+  const ESTOP_ACTIONS = ['Stop, then go to safe pose', 'Stop and hold'];
+
+  /* ---------- settings definitions ---------- */
+  const lim = k => S.cfg.lim[k];
+  const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  const dirty = () => changed(S.cfg, saved);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  function motorRows(k) {
+    if (k === 'base') return baseRows();
+    const j = JOINTS.find(q => q.k === k), f = FACT[k];
+    const M = () => S.cfg.motor[k], sm = () => saved.motor[k];
+    const keepHome = () => { M().home = clamp(M().home, lim(k)[0], lim(k)[1]); };
+    const rows = [
+      { g: 'Range', lbl: 'Minimum', sub: 'factory ' + f[0] + '°', unit: '°', step: 1, get: () => lim(k)[0], was: () => saved.lim[k][0],
+        set: v => { lim(k)[0] = clamp(v, f[0], lim(k)[1] - 5); keepHome(); } },
+      { lbl: 'Maximum', sub: 'factory ' + f[1] + '°', unit: '°', step: 1, get: () => lim(k)[1], was: () => saved.lim[k][1],
+        set: v => { lim(k)[1] = clamp(v, lim(k)[0] + 5, f[1]); keepHome(); } },
+      { lbl: 'Home position', sub: 'used by the straight pose · factory ' + f[2] + '°', unit: '°', step: 1, get: () => M().home, was: () => sm().home,
+        set: v => { M().home = clamp(v, lim(k)[0], lim(k)[1]); } },
+      { g: 'Motion', lbl: 'Max speed', sub: 'can be lowered · factory ' + FSPEED[k] + '°/s', unit: '°/s', step: 5, get: () => M().speed, was: () => sm().speed,
+        set: v => { M().speed = clamp(v, 5, FSPEED[k]); } },
+      { lbl: 'Ramp time', sub: 'time to reach full speed', unit: ' s', step: 0.05, get: () => M().ramp, was: () => sm().ramp,
+        set: v => { M().ramp = clamp(+v.toFixed(2), 0.05, 1); } },
+      { lbl: 'Direction', kind: 'choice', opts: ['Normal', 'Reversed'], get: () => M().invert ? 1 : 0, was: () => sm().invert ? 1 : 0,
+        set: v => { M().invert = ((v % 2) + 2) % 2 === 1; } },
+      { lbl: 'Centre trim', sub: 'corrects a servo horn that sits a few degrees off', unit: '°', step: 0.5, get: () => M().trim, was: () => sm().trim,
+        set: v => { M().trim = clamp(+v.toFixed(1), -10, 10); } },
+    ];
+    if (k === 'gripper') rows.push(
+      { g: 'Grip protection', lbl: 'Grip stop angle', sub: 'closing never goes past this', unit: '°', step: 1,
+        get: () => S.cfg.gripStop, was: () => saved.gripStop, set: v => { S.cfg.gripStop = clamp(v, lim('gripper')[0], lim('gripper')[1]); } },
+      { lbl: 'Close speed', unit: '°/s', step: 5, get: () => S.cfg.closeSpeed, was: () => saved.closeSpeed, set: v => { S.cfg.closeSpeed = clamp(v, 5, M().speed); } },
+      { lbl: 'Fine step per tap', unit: '°', step: 0.5, get: () => S.cfg.fineStep, was: () => saved.fineStep, set: v => { S.cfg.fineStep = clamp(+v.toFixed(1), 0.5, 5); } },
+      { lbl: 'Back-off after closing', sub: 'relieves the servo', unit: '°', step: 1, get: () => S.cfg.backoff, was: () => saved.backoff, set: v => { S.cfg.backoff = clamp(v, 0, 5); } },
+      { lbl: 'Max close hold time', unit: ' s', step: 1, get: () => S.cfg.closeLimit, was: () => saved.closeLimit, set: v => { S.cfg.closeLimit = clamp(v, 1, 10); } },
+      { lbl: 'Preset: small object', sub: 'grip stop 30°', kind: 'action', act: () => { S.cfg.gripStop = Math.max(30, lim('gripper')[0]); toast('Grip stop 30° · Save to keep'); } },
+      { lbl: 'Preset: medium object', sub: 'grip stop 50°', kind: 'action', act: () => { S.cfg.gripStop = 50; toast('Grip stop 50° · Save to keep'); } },
+      { lbl: 'Preset: large object', sub: 'grip stop 75°', kind: 'action', act: () => { S.cfg.gripStop = 75; toast('Grip stop 75° · Save to keep'); } });
+    rows.push({ g: 'Test on the arm', lbl: 'Move to home slowly', sub: '20% speed', kind: 'action', act: () => toast(j.n + ' moving to ' + M().home + '° at 20% speed') });
+    if (k === 'gripper') rows.push({ lbl: 'Sweep test', sub: 'not offered for the gripper', kind: 'info', get: () => 'OFF' });
+    else rows.push({ lbl: 'Sweep minimum to maximum', sub: 'checks the range at 10% speed', kind: 'action',
+      act: () => toast(j.n + ' sweeping ' + lim(k)[0] + '° → ' + lim(k)[1] + '° at 10% speed') });
+    rows.push({ g: 'Apply', lbl: 'Save all settings', sub: 'writes arm_config.txt on the Pi', kind: 'action', act: save },
+      { lbl: 'Reset ' + j.n + ' to factory', kind: 'action', act: () => {
+        lim(k)[0] = f[0]; lim(k)[1] = f[1];
+        Object.assign(M(), { home: f[2], speed: FSPEED[k], ramp: 0.25, invert: false, trim: 0 });
+        if (k === 'gripper') Object.assign(S.cfg, { gripStop: 40, closeSpeed: 30, fineStep: 1, backoff: 2, closeLimit: 3 });
+        toast(j.n + ' factory values loaded · Save to keep them'); } });
+    return rows;
+  }
+  function baseRows() {
+    return [
+      { g: 'Soft limits', lbl: 'Soft limits', sub: 'no feedback: counted in steps from zero', kind: 'toggle',
+        get: () => S.cfg.baseOn, was: () => saved.baseOn, set: v => { S.cfg.baseOn = v; } },
+      { lbl: 'Minimum', unit: ' st', step: 100, get: () => S.cfg.baseMin, was: () => saved.baseMin,
+        set: v => { S.cfg.baseMin = clamp(v, -20000, S.cfg.baseMax - 200); }, off: () => !S.cfg.baseOn },
+      { lbl: 'Maximum', unit: ' st', step: 100, get: () => S.cfg.baseMax, was: () => saved.baseMax,
+        set: v => { S.cfg.baseMax = clamp(v, S.cfg.baseMin + 200, 20000); }, off: () => !S.cfg.baseOn },
+      { lbl: 'Set zero here', sub: 'current count becomes 0', kind: 'action', act: () => { S.base = 0; toast('Base zero set · count is now 0 steps'); } },
+      { g: 'Motion', lbl: 'Max speed', sub: 'can be lowered · factory 400 steps/s', unit: ' st/s', step: 20, get: () => S.cfg.baseSpeed, was: () => saved.baseSpeed,
+        set: v => { S.cfg.baseSpeed = clamp(v, 60, 400); } },
+      { lbl: 'Acceleration', sub: 'factory 800 steps/s²', unit: ' st/s²', step: 50, get: () => S.cfg.baseAccel, was: () => saved.baseAccel,
+        set: v => { S.cfg.baseAccel = clamp(v, 100, 800); } },
+      { lbl: 'Direction', kind: 'choice', opts: ['Normal', 'Reversed'], get: () => S.cfg.baseInvert ? 1 : 0, was: () => saved.baseInvert ? 1 : 0,
+        set: v => { S.cfg.baseInvert = ((v % 2) + 2) % 2 === 1; } },
+      { g: 'Calibration', lbl: 'Steps per degree', sub: 'lets the screen show the base in degrees', step: 0.1,
+        show: v => v ? v.toFixed(1) + ' st/°' : 'not set', get: () => S.cfg.stepsPerDeg, was: () => saved.stepsPerDeg,
+        set: v => { S.cfg.stepsPerDeg = clamp(+v.toFixed(1), 0, 100); } },
+      { lbl: 'Microstep setting', sub: 'set with the MS1–MS3 jumpers on the A4988', kind: 'info', get: () => 'JUMPERS' },
+      { g: 'Apply', lbl: 'Save all settings', sub: 'writes arm_config.txt on the Pi', kind: 'action', act: save },
+      { lbl: 'Reset base to factory', kind: 'action', act: () => {
+        Object.assign(S.cfg, { baseOn: false, baseMin: -4000, baseMax: 4000, baseSpeed: 400, baseAccel: 800, baseInvert: false, stepsPerDeg: 0 });
+        toast('Base factory values loaded · Save to keep them'); } },
+    ];
+  }
+  function controllerRows() {
+    return [
+      { g: 'Pad', lbl: 'Profile', kind: 'choice', opts: PROFILES, get: () => S.cfg.profile, was: () => saved.profile, set: v => { S.cfg.profile = (v + PROFILES.length) % PROFILES.length; } },
+      { g: 'Sticks', lbl: 'Dead zone', sub: 'of 128', unit: '', step: 2, get: () => S.cfg.dead, was: () => saved.dead, set: v => { S.cfg.dead = clamp(v, 10, 80); } },
+      { lbl: 'Slowest analog speed', unit: '%', step: 5, get: () => S.cfg.minSpeed, was: () => saved.minSpeed, set: v => { S.cfg.minSpeed = clamp(v, 5, 50); } },
+      { lbl: 'Invert left stick Y', kind: 'toggle', get: () => S.cfg.invertY, was: () => saved.invertY, set: v => { S.cfg.invertY = v; } },
+      { g: 'Triggers', lbl: 'Trigger press point', sub: 'of 255', unit: '', step: 5, get: () => S.cfg.trigOn, was: () => saved.trigOn, set: v => { S.cfg.trigOn = clamp(v, 30, 240); } },
+      { g: 'Calibration', lbl: 'Run guided calibration', sub: 'press every button once', kind: 'action', act: () => toast('Guided calibration runs from the laptop task for now') },
+      { lbl: 'Save controller settings', kind: 'action', act: save },
+    ];
+  }
+  function safetyRows() {
+    return [
+      { g: 'Button', lbl: 'E-stop input', sub: 'GPIO22 · header pin 15 · pressed = HIGH', kind: 'info', get: () => S.estop ? 'PRESSED' : 'RELEASED' },
+      { lbl: 'When pressed', kind: 'choice', opts: ESTOP_ACTIONS, get: () => S.cfg.estopAction, was: () => saved.estopAction, set: v => { S.cfg.estopAction = (v + 2) % 2; } },
+      { g: 'Safe pose', lbl: 'Safe pose', sub: S.cfg.safeSet ? 'captured from the arm' : 'not set yet · stop only', kind: 'info', get: () => S.cfg.safeSet ? 'SET' : 'NOT SET' },
+      { lbl: 'Use current pose as safe pose', kind: 'action', act: () => { S.cfg.safeSet = true; toast('Safe pose captured · Save to keep'); } },
+      { lbl: 'Safe move speed', unit: '%', step: 5, get: () => S.cfg.safeSpeed, was: () => saved.safeSpeed, set: v => { S.cfg.safeSpeed = clamp(v, 5, 50); } },
+      { g: 'Check', lbl: 'Test the e-stop', sub: 'same as pressing the button', kind: 'action', act: triggerEstop },
+      { lbl: 'Save safety settings', kind: 'action', act: save },
+    ];
+  }
+  const ROWS = { settings: () => motorRows(MOTORS[S.motorTab].k), controller: controllerRows, safety: safetyRows };
+
+  /* ---------- helpers ---------- */
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const pct = v => (clamp(v, 0, 180) / 180 * 100).toFixed(2) + '%';
+  const fmt = v => (Math.round(v * 10) / 10).toFixed(1);
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = $('toast'); if (!t) return;
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  }
+  function save() {
+    Object.assign(saved, clone(S.cfg));
+    toast('Saved · arm_limits.txt and arm_config.txt updated');
+    render();
+  }
+
+  /* ---------- top + bottom bars ---------- */
+  function renderTop() {
+    const mode = S.estop ? 'E-STOP' : S.mode;
+    const cls = S.estop ? 'estop' : S.mode.toLowerCase();
+    const segs = Array.from({ length: 10 }, (_, i) => `<i class="${i < S.speed ? 'on' : ''}"></i>`).join('');
+    const h = Math.floor(S.up / 3600), m = Math.floor(S.up / 60) % 60, s = Math.floor(S.up) % 60;
+    $('top').innerHTML = `
+      <div class="brand"><span class="sq"></span>QNX ARM <small>servotest</small></div>
+      <div class="modechip ${cls}"><span class="dot"></span>${mode}</div>
+      <div class="speed">SPEED <span class="segs">${segs}</span> <b style="color:var(--paper)">${S.speed}/10</b></div>
+      <div class="grow"></div>
+      ${dirty() ? '<span class="unsaved">UNSAVED CHANGES</span>' : ''}
+      <span class="pill"><span class="led"></span>PAD</span>
+      <span class="pill"><span class="led"></span>PCA9685</span>
+      <span class="pill ${S.estop ? 'bad' : ''}"><span class="led"></span>E-STOP ${S.estop ? 'ON' : 'ARMED'}</span>
+      <span class="pill" style="color:var(--mute)">UP ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}</span>`;
+  }
+  const G = (t, r) => `<span class="btn-glyph${r ? ' round' : ''}">${t}</span>`;
+  function renderBottom() {
+    let hints;
+    if (S.help) hints = [[G('ANY'), 'close help']];
+    else if (S.estop) hints = [[G('START') + '+' + G('BACK'), 'hold 2 s to reset']];
+    else if (S.confirm) hints = [[G('A', 1), 'Confirm'], [G('B', 1), 'Cancel']];
+    else if (S.menu) hints = [[G('▲▼'), 'Choose'], [G('A', 1), 'Open'], [G('B', 1), 'Close']];
+    else if (S.page === 'dash') hints = [[G('BACK'), 'Menu'], [G('START'), 'Stop'], [G('LB') + G('RB'), 'Speed'], [G('Y', 1), 'Straight pose']];
+    else if (S.page === 'mode') hints = [[G('◀▶'), 'Choose'], [G('A', 1), 'Start mode'], [G('B', 1), 'Back']];
+    else if (S.page === 'system') hints = [[G('B', 1), 'Back'], [G('BACK'), 'Menu']];
+    else if (S.page === 'settings') hints = [[G('LB') + G('RB'), 'Motor'], [G('▲▼'), 'Choose'], [G('◀▶'), 'Change'], [G('A', 1), 'Select'], [G('B', 1), 'Back']];
+    else hints = [[G('▲▼'), 'Choose'], [G('◀▶'), 'Change'], [G('A', 1), 'Select'], [G('B', 1), 'Back']];
+    $('bottom').innerHTML = hints.map(h => `<span class="hint">${h[0]} ${h[1]}</span>`).join('') +
+      `<span class="grow"></span><span class="hint">${G('H')} help</span><span class="previewtag">PREVIEW · SIMULATED ARM</span>`;
+  }
+
+  /* ---------- dashboard ---------- */
+  function trackHTML(k, withTicks) {
+    const L = (k === 'gripper' || FACT[k]) ? S.cfg.lim[k] : [0, 180];
+    const f = FACT[k];
+    let h = `<div class="track"><div class="rail"></div>
+      <div class="range" style="left:${pct(L[0])};width:calc(${pct(L[1])} - ${pct(L[0])})"></div>
+      <div class="fac" style="left:${pct(f[0])}"></div><div class="fac" style="left:${pct(f[1])}"></div>
+      <div class="home" style="left:${pct(S.cfg.motor[k].home)}"></div>`;
+    if (k === 'gripper') h += `<div class="grip" style="left:${pct(S.cfg.gripStop)}" title="grip stop"></div>`;
+    h += `<div class="cur" data-cur="${k}" style="left:${pct(S.pos[k])}"></div>`;
+    if (withTicks) h += `<div class="ticks"><span>0</span><span>45</span><span>90</span><span>135</span><span>180°</span></div>`;
+    return h + '</div>';
+  }
+  function renderDash() {
+    const rows = JOINTS.map(j => `
+      <div class="jrow">
+        <div class="jname">${j.n}<small>${j.k === 'shoulder' ? '<span data-elr>L ' + Math.round(S.pos.shoulder) + ' / R ' + Math.round(120 - S.pos.shoulder) + '</span>' : j.ch}</small></div>
+        <div class="jval"><span data-val="${j.k}">${fmt(S.pos[j.k])}</span><small>°</small></div>
+        ${trackHTML(j.k, false)}
+      </div>`).join('');
+    $('main').innerHTML = `
+      <div class="dash">
+        <div class="dash-left">
+          <div class="card armcard">
+            <div class="sect-title">Arm · side view <span style="letter-spacing:.04em" id="playinfo"></span></div>
+            <canvas id="arm" width="756" height="444" aria-label="Side view of the arm in its current pose"></canvas>
+          </div>
+          <div class="card basecard">
+            <svg id="dial" viewBox="0 0 150 92" width="150" height="92" aria-label="Base rotation dial"></svg>
+            <div>
+              <div class="sect-title" style="margin:0 0 6px">Base · stepper</div>
+              <div class="big"><span id="basev">${S.base}</span><small>steps</small></div>
+              <div class="kv">
+                <span>A4988 · open loop, no feedback</span>
+                <span>soft limits <b id="basel">${S.cfg.baseOn ? S.cfg.baseMin + ' … ' + S.cfg.baseMax : 'not set'}</b></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="joints">
+          <div class="modeline" id="modeline"></div>
+          <div class="sect-title">Joints <span class="scale-legend">
+            <span><i class="sw" style="background:var(--orange-dim)"></i>allowed</span>
+            <span><i class="sw" style="background:var(--orange)"></i>now</span>
+            <span><i class="sw" style="border:2px solid var(--paper);border-radius:50%;width:8px;height:8px"></i>home</span>
+            <span><i class="sw" style="border-left:2px dashed var(--paper);width:2px"></i>grip stop</span></span></div>
+          ${rows}
+          <div class="statusrow">
+            <span class="pill"><span class="led"></span>${esc(PROFILES[saved.profile].split(' · ')[0])}</span>
+            <span class="pill"><span class="led"></span>cable 169.254.251.3</span>
+            <span class="pill warn"><span class="led"></span>Wi-Fi offline</span>
+            <span class="pill"><span class="led"></span>path ${pathLen()} smp · ${pathSec()} s</span>
+            <span class="pill ${S.cfg.safeSet ? '' : 'warn'}"><span class="led"></span>safe pose ${S.cfg.safeSet ? 'set' : 'not set'}</span>
+          </div>
+        </div>
+      </div>`;
+    drawLive();
+  }
+
+  function drawArm() {
+    const c = $('arm'); if (!c) return;
+    const x = c.getContext('2d'), W = c.width, H = c.height, k = 2;
+    x.clearRect(0, 0, W, H);
+    x.save(); x.scale(k, k);
+    const w = W / k, h = H / k;
+    /* floor grid */
+    x.strokeStyle = '#211e1b'; x.lineWidth = 1;
+    for (let gx = 0; gx <= w; gx += 24) { x.beginPath(); x.moveTo(gx + .5, 0); x.lineTo(gx + .5, h - 30); x.stroke(); }
+    for (let gy = h - 30; gy >= 0; gy -= 24) { x.beginPath(); x.moveTo(0, gy + .5); x.lineTo(w, gy + .5); x.stroke(); }
+    x.strokeStyle = '#4a443e'; x.lineWidth = 2; x.beginPath(); x.moveTo(0, h - 30); x.lineTo(w, h - 30); x.stroke();
+    const bx = 120, by = h - 30;
+    x.fillStyle = '#2a2622'; x.fillRect(bx - 38, by - 18, 76, 18);
+    x.fillStyle = '#3a352f'; x.fillRect(bx - 16, by - 34, 32, 16);
+    const rad = d => d * Math.PI / 180;
+    const pose = (p) => {
+      const L1 = 80, L2 = 68, L3 = 30;
+      const t1 = rad(p.shoulder);
+      const t2 = t1 - rad(p.elbow);
+      const t3 = t2 - rad(p.wrist1 - 90);
+      const p0 = [bx, by - 34];
+      const p1 = [p0[0] + L1 * Math.cos(t1), p0[1] - L1 * Math.sin(t1)];
+      const p2 = [p1[0] + L2 * Math.cos(t2), p1[1] - L2 * Math.sin(t2)];
+      const p3 = [p2[0] + L3 * Math.cos(t3), p2[1] - L3 * Math.sin(t3)];
+      return { p0, p1, p2, p3, t3 };
+    };
+    const homeP = pose({ shoulder: FACT.shoulder[2], elbow: FACT.elbow[2], wrist1: FACT.wrist1[2] });
+    x.setLineDash([4, 4]); x.strokeStyle = '#5a534b'; x.lineWidth = 2;
+    x.beginPath(); x.moveTo(...homeP.p0); x.lineTo(...homeP.p1); x.lineTo(...homeP.p2); x.lineTo(...homeP.p3); x.stroke();
+    x.setLineDash([]);
+    if ((S.mode === 'LEARN' || S.mode === 'AUTO') && S.path.length > 2) {
+      x.strokeStyle = 'rgba(255,122,26,.55)'; x.lineWidth = 2; x.setLineDash([2, 4]); x.beginPath();
+      const stepN = Math.max(1, Math.floor(S.path.length / 400));
+      for (let i = 0; i < S.path.length; i += stepN) {
+        const q = pose(S.path[i].pos).p3;
+        if (i === 0) x.moveTo(q[0], q[1]); else x.lineTo(q[0], q[1]);
+      }
+      x.stroke(); x.setLineDash([]);
+    }
+    const P = pose(S.pos);
+    x.lineCap = 'round';
+    x.strokeStyle = S.estop ? '#ff3b30' : '#ff7a1a';
+    x.lineWidth = 10; x.beginPath(); x.moveTo(...P.p0); x.lineTo(...P.p1); x.stroke();
+    x.lineWidth = 8; x.beginPath(); x.moveTo(...P.p1); x.lineTo(...P.p2); x.stroke();
+    x.lineWidth = 6; x.beginPath(); x.moveTo(...P.p2); x.lineTo(...P.p3); x.stroke();
+    /* gripper jaws: spread follows the gripper angle */
+    const open = (S.pos.gripper - 10) / 110 * 16 + 3;
+    const nx = -Math.sin(P.t3), ny = -Math.cos(P.t3), dx = Math.cos(P.t3), dy = -Math.sin(P.t3);
+    x.strokeStyle = '#f4efe8'; x.lineWidth = 3;
+    [1, -1].forEach(s => {
+      const a = [P.p3[0] + nx * open * s, P.p3[1] + ny * open * s];
+      x.beginPath(); x.moveTo(P.p3[0] + nx * 4 * s, P.p3[1] + ny * 4 * s); x.lineTo(...a); x.lineTo(a[0] + dx * 16, a[1] + dy * 16); x.stroke();
+    });
+    x.fillStyle = '#0c0b0a'; x.strokeStyle = '#f4efe8'; x.lineWidth = 2.5;
+    [P.p0, P.p1, P.p2, P.p3].forEach(q => { x.beginPath(); x.arc(q[0], q[1], 6, 0, Math.PI * 2); x.fill(); x.stroke(); });
+    x.fillStyle = '#8d857c'; x.font = '10px "IBM Plex Mono", monospace';
+    x.fillText('home', homeP.p3[0] + 8, homeP.p3[1] - 6);
+    x.fillText('wrist 2 ' + Math.round(S.pos.wrist2) + '°', 10, 14);
+    x.fillText('gripper ' + Math.round(S.pos.gripper) + '° · stop ' + S.cfg.gripStop + '°', 10, 28);
+    x.restore();
+  }
+  function drawDial() {
+    const d = $('dial'); if (!d) return;
+    const cx = 75, cy = 82, r = 62;
+    const span = S.cfg.baseOn ? [S.cfg.baseMin, S.cfg.baseMax] : [-8000, 8000];
+    const a = clamp((S.base - span[0]) / (span[1] - span[0]), 0, 1);
+    const ang = Math.PI * (1 - a);
+    const nx = cx + (r - 8) * Math.cos(ang), ny = cy - (r - 8) * Math.sin(ang);
+    const arc = (r) => `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+    let ticks = '';
+    for (let i = 0; i <= 8; i++) {
+      const t = Math.PI * (1 - i / 8), r1 = r + 2, r2 = r + (i % 4 === 0 ? 9 : 5);
+      ticks += `<line x1="${cx + r1 * Math.cos(t)}" y1="${cy - r1 * Math.sin(t)}" x2="${cx + r2 * Math.cos(t)}" y2="${cy - r2 * Math.sin(t)}" stroke="#8d857c" stroke-width="1"/>`;
+    }
+    d.innerHTML = `<path d="${arc(r)}" fill="none" stroke="${S.cfg.baseOn ? '#5a2c0e' : '#2e2a26'}" stroke-width="10" ${S.cfg.baseOn ? '' : 'stroke-dasharray="3 3"'}/>
+      ${ticks}
+      <line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="#ff7a1a" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="${cx}" cy="${cy}" r="5" fill="#0c0b0a" stroke="#f4efe8" stroke-width="2"/>
+      <text x="${cx - r}" y="${cy + 9}" fill="#8d857c" font-size="7.5" font-family="IBM Plex Mono, monospace" text-anchor="middle">${span[0]}</text>
+      <text x="${cx + r}" y="${cy + 9}" fill="#8d857c" font-size="7.5" font-family="IBM Plex Mono, monospace" text-anchor="middle">${span[1]}</text>`;
+  }
+  function drawLive() {
+    if (S.page !== 'dash' || S.menu) { if (S.page === 'system') updateTasks(); return; }
+    JOINTS.forEach(j => {
+      const v = document.querySelector(`[data-val="${j.k}"]`); if (v) v.textContent = fmt(S.pos[j.k]);
+      const c = document.querySelector(`[data-cur="${j.k}"]`); if (c) c.style.left = pct(S.pos[j.k]);
+    });
+    const e = document.querySelector('[data-elr]'); if (e) e.textContent = 'L ' + Math.round(S.pos.shoulder) + ' / R ' + Math.round(120 - S.pos.shoulder);
+    const b = $('basev'); if (b) b.textContent = Math.round(S.base);
+    const pi = $('playinfo');
+    if (pi) pi.textContent = S.mode === 'AUTO' ? 'playing ' + (Math.floor(S.t / 0.02) % pathLen()) + ' / ' + pathLen()
+      : S.mode === 'LEARN' ? 'recording ' + S.path.length + ' smp' : '';
+    const ml = $('modeline');
+    if (ml) {
+      ml.className = 'modeline ' + S.mode.toLowerCase();
+      ml.innerHTML = S.mode === 'LEARN' ? `<b>● REC</b> ${S.path.length} samples · ${(S.path.length * 0.02).toFixed(1)} s · move the arm, then open Mode and choose Manual to finish`
+        : S.mode === 'AUTO' ? `<b>▶ AUTO</b> replaying ${S.path.length >= 10 ? 'your recording' : 'the saved path'} in a loop · START stops it`
+        : `<b>MANUAL</b> move the arm with the sticks (keys W A S D · I J K L · ↑ ↓ · Z X)`;
+    }
+    drawArm(); drawDial();
+  }
+
+  /* ---------- settings pages ---------- */
+  function renderRows(id) {
+    const rows = ROWS[id]();
+    const sel = clamp(S.sel[id] || 0, 0, rows.length - 1);
+    S.sel[id] = sel;
+    const html = rows.map((r, i) => {
+      const parts = [];
+      if (r.g) parts.push(`<div class="group">${esc(r.g)}</div>`);
+      let val = '';
+      const off = r.off && r.off();
+      if (r.kind === 'action') val = 'A ▸';
+      else if (r.kind === 'info') val = `<span class="tag">${esc(r.get())}</span>`;
+      else if (r.kind === 'toggle') val = `<span class="arw">◀</span><span class="${r.get() !== r.was() ? 'changed' : ''}">${r.get() ? 'ON' : 'OFF'}</span><span class="arw">▶</span>`;
+      else if (r.kind === 'choice') val = `<span class="arw">◀</span><span class="${r.get() !== r.was() ? 'changed' : ''}">${esc(r.opts[r.get()])}</span><span class="arw">▶</span>`;
+      else val = `<span class="arw">◀</span><span class="${r.get() !== r.was() ? 'changed' : ''}">${r.show ? r.show(r.get()) : r.get() + (r.unit || '')}</span><span class="arw">▶</span>`;
+      parts.push(`<div class="row ${i === sel ? 'sel' : ''} ${r.kind === 'action' ? 'action' : ''} ${off ? 'dis' : ''}">
+        <div class="lbl">${esc(r.lbl)}${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</div><div class="val">${val}</div></div>`);
+      return parts.join('');
+    }).join('');
+    return { html, row: rows[sel], rows, sel };
+  }
+  /* windowed list so long settings pages fit the 600 px screen */
+  function windowed(id, html) {
+    return `<div class="list" id="list-${id}">${html}</div>`;
+  }
+  function scrollSel() {
+    const l = document.querySelector('.list'); const s = l && l.querySelector('.row.sel');
+    if (!l || !s) return;
+    const top = s.offsetTop - l.offsetTop, bot = top + s.offsetHeight;
+    if (bot > l.scrollTop + l.clientHeight - 8) l.scrollTop = bot - l.clientHeight + 40;
+    if (top < l.scrollTop + 8) l.scrollTop = Math.max(0, top - 40);
+  }
+
+  function motorDetail(k) {
+    if (k === 'base') {
+      const deg = S.cfg.stepsPerDeg ? (S.base / S.cfg.stepsPerDeg).toFixed(1) + '°' : 'calibrate steps per degree';
+      return `<div class="card"><div class="sect-title">Base · now</div>
+          <div class="jval" style="text-align:left;font-size:28px">${Math.round(S.base)}<small> steps</small></div>
+          <div class="kv"><span>angle <b>${deg}</b></span>
+          <span>soft limits <b>${S.cfg.baseOn ? S.cfg.baseMin + ' … ' + S.cfg.baseMax + ' st' : 'off'}</b></span>
+          <span>speed <b>${S.cfg.baseSpeed} st/s</b> · accel <b>${S.cfg.baseAccel} st/s²</b></span></div></div>
+        <p>The base has no position feedback. Put the base in its reference position, choose Set zero here, then turn the soft limits on.</p>
+        <div class="note">Changing the microstep jumpers changes how far one step turns the base. Recordings store raw steps, so keep the jumpers the same.</div>`;
+    }
+    const j = JOINTS.find(q => q.k === k), L = lim(k), M = S.cfg.motor[k], f = FACT[k];
+    const extra = k === 'shoulder' ? `<div class="note">The shoulder drives two mirrored servos (ch 0 and ch 1). Right servo = 120° − left, so both stay inside 10–180°.</div>`
+      : k === 'gripper' ? `<div class="note stop">Protects the gripper servo. It can't feel the object, so closing stops at the grip-stop angle (${S.cfg.gripStop}°) and backs off ${S.cfg.backoff}°. Set the stop just inside the object's width.</div>` : '';
+    return `<div class="card"><div class="sect-title">${esc(j.n)} · range</div>
+        <div class="jval" style="text-align:left;font-size:28px">${L[0]}° <small>to</small> ${L[1]}°</div>
+        ${trackHTML(k, true)}
+        <div class="kv"><span>now <b>${fmt(S.pos[k])}°</b> · home <b>${M.home}°</b> · trim <b>${M.trim > 0 ? '+' : ''}${M.trim}°</b></span>
+        <span>speed <b>${M.speed}°/s</b> · ramp <b>${M.ramp}s</b> · <b>${M.invert ? 'reversed' : 'normal'}</b></span>
+        <span>PCA9685 <b>${esc(j.ch)}</b> · pulse <b>500–2500 µs</b></span></div></div>
+      ${extra}
+      <p>Factory range ${f[0]}–${f[1]}°. You can narrow a range and lower a speed. Going past factory values stays locked until you decide.</p>
+      <div class="note">Changing a setting never moves the arm. If a joint ends up outside its new range, the screen asks before moving it back in slowly.</div>`;
+  }
+  function controllerDetail() {
+    const map = [['Left stick', 'base · shoulder'], ['Right stick', 'elbow · wrist 2'], ['D-pad ▲▼', 'wrist 1'], ['LT / RT', 'gripper close / open'],
+      ['LB / RB', 'speed − / +'], ['Y', 'straight pose'], ['BACK', 'menu'], ['START', 'stop']];
+    return `<div class="card"><div class="sect-title">Button map · ${esc(PROFILES[S.cfg.profile].split(' · ')[0])}</div>
+      <table class="ttable"><tbody>${map.map(m => `<tr><td>${m[0]}</td><td style="color:var(--mute)">${m[1]}</td></tr>`).join('')}</tbody></table></div>
+      <p>The dead zone is the stick movement that is ignored around centre. Pushing past it moves the joint at ${S.cfg.minSpeed}–100% of the speed level.</p>`;
+  }
+  function safetyDetail() {
+    return `<div class="card"><div class="sect-title">E-stop sequence</div>
+        <table class="ttable"><tbody>
+          <tr><td>1</td><td>Button pressed, GPIO22 goes HIGH</td></tr>
+          <tr><td>2</td><td>Highest-priority task stops every motion</td></tr>
+          <tr><td>3</td><td>${S.cfg.estopAction === 0 ? (S.cfg.safeSet ? 'Moves slowly to the safe pose' : 'Safe pose not set: holds position') : 'Holds position'}</td></tr>
+          <tr><td>4</td><td>Stays stopped until START+BACK is held 2 s</td></tr>
+        </tbody></table></div>
+      <div class="note">The e-stop is a software stop. It needs the Pi and the program running. The watchdog task triggers the same stop if another task stops responding.</div>`;
+  }
+
+  function renderMotorSettings() {
+    const r = renderRows('settings');
+    const m = MOTORS[S.motorTab];
+    const tabs = MOTORS.map((q, i) => `<div class="mtab ${i === S.motorTab ? 'on' : ''}"><span>${q.n}</span><small>${q.k === 'base'
+      ? (S.cfg.baseOn ? S.cfg.baseMin + ' … ' + S.cfg.baseMax + ' st' : 'no soft limits') : lim(q.k)[0] + '–' + lim(q.k)[1] + '° · ' + S.cfg.motor[q.k].speed + '°/s'}</small></div>`).join('');
+    $('main').innerHTML = `<div class="settings">
+      <div class="mtabs"><div class="sect-title">Motor <span style="letter-spacing:.04em">LB ◀ ▶ RB</span></div>${tabs}</div>
+      <div style="display:grid;grid-template-rows:auto 1fr;min-height:0">
+        <div class="sect-title">${esc(m.n)} settings <span style="letter-spacing:.04em">${dirty() ? 'changes not saved' : 'all saved'}</span></div>
+        ${windowed('settings', r.html)}
+      </div>
+      <div class="detail">${motorDetail(m.k)}</div></div>`;
+    const l = document.querySelector('.list'); if (l) { l.style.overflowY = 'auto'; l.style.scrollbarWidth = 'none'; }
+    scrollSel();
+  }
+  function renderSettings(id) {
+    if (id === 'settings') { renderMotorSettings(); return; }
+    const r = renderRows(id);
+    const det = id === 'controller' ? controllerDetail() : safetyDetail();
+    const title = PAGES.find(p => p.id === id).n;
+    $('main').innerHTML = `<div class="split">
+      <div style="display:grid;grid-template-rows:auto 1fr;min-height:0">
+        <div class="sect-title">${esc(title)} <span style="letter-spacing:.04em">${dirty() ? 'changes not saved' : 'all saved'}</span></div>
+        ${windowed(id, r.html)}
+      </div>
+      <div class="detail">${det}</div></div>`;
+    const l = document.querySelector('.list'); if (l) { l.style.overflowY = 'auto'; l.style.scrollbarWidth = 'none'; }
+    scrollSel();
+  }
+
+  /* ---------- mode page ---------- */
+  const MODES = [
+    { id: 'MANUAL', n: 'MANUAL', d: 'Drive every joint with the sticks, D-pad and triggers.', meta: 'nothing is recorded' },
+    { id: 'LEARN', n: 'LEARN', d: 'Drive the arm by hand while every movement is recorded every 20 ms.', meta: 'replaces the saved path' },
+    { id: 'AUTO', n: 'AUTO', d: 'Replay the saved path in a loop. Each cycle starts by moving smoothly to the first pose.', meta: () => `${pathLen()} samples · ${pathSec()} s` },
+  ];
+  function renderMode() {
+    const sel = clamp(S.sel.mode ?? MODES.findIndex(m => m.id === S.mode), 0, 2); S.sel.mode = sel;
+    $('main').innerHTML = `<div class="sect-title">Mode <span style="letter-spacing:.04em">current: ${S.mode}</span></div>
+      <div class="modes">${MODES.map((m, i) => `<div class="mcard ${i === sel ? 'sel' : ''} ${S.mode === m.id ? 'active' : ''}">
+        <h3>${m.n}</h3><p>${m.d}</p><div class="meta">${typeof m.meta === 'function' ? m.meta() : m.meta}</div></div>`).join('')}</div>
+      <p style="color:var(--mute);font-size:13px;margin:14px 0 0">The gripper keeps its grip-stop limit in every mode, including playback.</p>`;
+  }
+
+  /* ---------- system page ---------- */
+  const TASKS = [
+    { n: 'estop', p: 60, r: 'event · GPIO22', per: '—', ex: 0.02, jit: 0.01, dl: '5 ms' },
+    { n: 'watchdog', p: 55, r: 'every 50 ms', per: '50.0', ex: 0.03, jit: 0.02, dl: '50 ms' },
+    { n: 'stepper', p: 50, r: 'step timer', per: '2.5', ex: 0.02, jit: 0.04, dl: '0.1 ms' },
+    { n: 'control', p: 40, r: 'every 10 ms', per: '10.0', ex: 0.41, jit: 0.03, dl: '3 ms' },
+    { n: 'pad_input', p: 30, r: 'event · HID', per: '8.0', ex: 0.05, jit: 0.20, dl: '2 ms' },
+    { n: 'ui', p: 20, r: 'every 33 ms', per: '33.3', ex: 6.80, jit: 0.60, dl: '30 ms' },
+    { n: 'persist', p: 10, r: 'every 500 ms', per: '500', ex: 0.30, jit: 1.10, dl: '—' },
+  ];
+  function renderSystem() {
+    $('main').innerHTML = `<div class="split" style="grid-template-columns:1fr 330px">
+      <div class="card" style="min-height:0">
+        <div class="sect-title">RTOS task monitor <span style="letter-spacing:.04em">planned task set · sample numbers</span></div>
+        <table class="ttable"><thead><tr><th>TASK</th><th>PRIO</th><th>RELEASE</th><th class="n">PERIOD ms</th><th class="n">EXEC ms</th><th class="n">JITTER ms</th><th>DEADLINE</th><th>LOAD</th></tr></thead>
+        <tbody id="tasks">${TASKS.map(t => `<tr><td style="color:var(--paper)">${t.n}</td><td>${t.p}</td><td style="color:var(--mute)">${t.r}</td><td class="n">${t.per}</td>
+          <td class="n" data-ex="${t.n}">${t.ex.toFixed(2)}</td><td class="n" data-jit="${t.n}">${t.jit.toFixed(2)}</td><td>${t.dl}</td>
+          <td><div class="loadbar"><i data-load="${t.n}" style="width:10%"></i></div></td></tr>`).join('')}</tbody></table>
+        <div class="kv" style="margin-top:10px"><span>scheduler <b>SCHED_FIFO</b> · deadline misses <b id="miss">0</b> · CPU <b id="cpu">23%</b></span></div>
+      </div>
+      <div class="detail">
+        <div class="card"><div class="sect-title">Network</div><div class="kv">
+          <span>cable <b>169.254.251.3</b></span><span>Wi-Fi <b>LARAA · not connected</b></span><span>host <b>qnxpi</b></span></div></div>
+        <div class="card"><div class="sect-title">Files on the Pi</div><div class="kv">
+          <span>arm_state.txt <b>speed, angles, base</b></span><span>arm_record.bin <b>${pathLen()} samples</b></span>
+          <span>arm_limits.txt <b>${dirty() ? 'unsaved changes' : 'saved'}</b></span><span>servotest.log <b>live</b></span></div></div>
+        <div class="card"><div class="sect-title">Software</div><div class="kv">
+          <span>QNX 8.0 · Raspberry Pi 4B</span><span>servotest <b>-g -b</b> · started at boot</span></div></div>
+      </div></div>`;
+    updateTasks();
+  }
+  function updateTasks() {
+    TASKS.forEach(t => {
+      const w = 1 + Math.sin(S.t * 1.7 + t.p) * 0.12;
+      const ex = document.querySelector(`[data-ex="${t.n}"]`); if (ex) ex.textContent = (t.ex * w).toFixed(2);
+      const ji = document.querySelector(`[data-jit="${t.n}"]`); if (ji) ji.textContent = (t.jit * (2 - w)).toFixed(2);
+      const ld = document.querySelector(`[data-load="${t.n}"]`);
+      const per = parseFloat(t.per) || 20;
+      if (ld) ld.style.width = clamp(t.ex * w / per * 100 * 3, 2, 100).toFixed(0) + '%';
+    });
+    const cpu = $('cpu'); if (cpu) cpu.textContent = (23 + Math.sin(S.t) * 3).toFixed(0) + '%';
+  }
+
+  /* ---------- menu + overlays ---------- */
+  function renderMenu() {
+    const m = document.createElement('div'); m.className = 'menu';
+    m.innerHTML = `<div class="panel"><div class="sect-title">Menu</div>${PAGES.map((p, i) => `<div class="row ${i === S.menuIdx ? 'sel' : ''}">
+      <div class="lbl">${p.n}<small style="text-transform:none;letter-spacing:0;font-family:var(--body);font-weight:400">${p.d}</small></div><div class="val">${i === S.menuIdx ? 'A ▸' : ''}</div></div>`).join('')}</div>
+      <div class="side">Motion keeps running while the menu is open. Press START at any time to stop.</div>`;
+    $('main').appendChild(m);
+  }
+  function renderHelp() {
+    const h = document.createElement('div'); h.className = 'helpov';
+    h.innerHTML = `<div class="box"><h2>How to use <span>this screen</span></h2>
+      <div class="cols">
+        <div><span>BACK · M</span><span>open the menu (all pages)</span></div>
+        <div><span>D-pad · arrows</span><span>move up, down, left, right</span></div>
+        <div><span>A · Enter</span><span>select, confirm</span></div>
+        <div><span>B · Esc</span><span>go back, cancel</span></div>
+        <div><span>Sticks · WASD IJKL</span><span>move the arm (Dashboard)</span></div>
+        <div><span>Triggers · Z X</span><span>close, open the gripper</span></div>
+        <div><span>START · Space</span><span>stop all motion</span></div>
+        <div><span>LB RB · [ ]</span><span>speed, or motor on Settings</span></div>
+      </div>
+      <p>Modes: Manual drives the arm. Learn records every move. Auto replays the recording in a loop. The red E-STOP button stops everything.</p>
+      <p>Press any button to close. Press H to open this again.</p></div>`;
+    $('main').appendChild(h);
+  }
+  function renderOverlays() {
+    if (S.help) renderHelp();
+    if (S.confirm) {
+      const c = document.createElement('div'); c.className = 'confirm';
+      c.innerHTML = `<div class="box"><h3>${esc(S.confirm.title)}</h3><p>${esc(S.confirm.text)}</p></div>`;
+      $('main').appendChild(c);
+    }
+    if (S.estop) {
+      const e = document.createElement('div'); e.className = 'estop';
+      const at = S.estopAt;
+      e.innerHTML = `<div class="box"><h2>EMERGENCY STOP</h2>
+        <p>All motion stopped by the highest-priority task. ${S.cfg.estopAction === 0 && S.cfg.safeSet ? 'Moving slowly to the safe pose.' : 'Holding position (safe pose not set).'}</p>
+        <div class="mono">pose at stop · sh ${fmt(at.shoulder)}° · el ${fmt(at.elbow)}° · w1 ${fmt(at.wrist1)}° · w2 ${fmt(at.wrist2)}° · gr ${fmt(at.gripper)}° · base ${Math.round(at.base)} st</div>
+        <p>Release the button, then hold START + BACK for 2 seconds to reset. The reset does not move the arm.</p></div>`;
+      $('main').appendChild(e);
+    }
+    const t = document.createElement('div'); t.className = 'toast'; t.id = 'toast'; t.hidden = true;
+    $('main').appendChild(t);
+  }
+
+  function renderTabs() {
+    $('tabs').innerHTML = PAGES.map(p => `<div class="tab ${p.id === S.page ? 'on' : ''}" data-page="${p.id}">${p.n}</div>`).join('') +
+      `<span class="grow"></span><span class="tabhint">${G('BACK')} all pages</span>`;
+    $('tabs').querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+      if (S.estop) { toast('E-stop active · reset first'); return; }
+      S.page = t.dataset.page; S.menu = false; S.confirm = null; render();
+    }));
+  }
+  function render() {
+    renderTop(); renderTabs(); renderBottom();
+    if (S.page === 'dash') renderDash();
+    else if (S.page === 'mode') renderMode();
+    else if (S.page === 'system') renderSystem();
+    else renderSettings(S.page);
+    if (S.menu) renderMenu();
+    renderOverlays();
+  }
+
+  /* ---------- input ---------- */
+  function triggerEstop() {
+    S.estop = true; S.menu = false; S.confirm = null;
+    S.estopAt = Object.assign(clone(S.pos), { base: S.base });
+    render();
+  }
+  function setMode(m) {
+    S.mode = m; S.page = 'dash'; S.t = 0;
+    if (m === 'LEARN') { S.rec = 0; S.path = []; S.recAcc = 0; }
+    if (m === 'MANUAL') Object.assign(anchor, clone(S.pos));
+    render();
+    toast(m === 'LEARN' ? 'LEARN · recording started' : m === 'AUTO' ? 'AUTO · playing the saved path in a loop' : 'MANUAL · drive the arm with the pad');
+  }
+  function press(b, shift) {
+    if (S.help) { S.help = false; try { localStorage.setItem('armui.helpSeen', '1'); } catch (e) { /* ignore */ } render(); return; }
+    if (S.estop) {
+      if (b === 'reset') { S.estop = false; S.mode = 'MANUAL'; render(); toast('E-stop reset · arm stays where it is'); }
+      else if (b !== 'estop') toast('E-stop active · release the button, then hold START + BACK 2 s');
+      return;
+    }
+    if (b === 'estop') { triggerEstop(); return; }
+    if (S.confirm) {
+      if (b === 'a') { const go = S.confirm.go; S.confirm = null; go(); }
+      else if (b === 'b' || b === 'back') { S.confirm = null; render(); }
+      return;
+    }
+    if (b === 'start') {
+      const was = S.mode; S.mode = 'MANUAL'; Object.assign(anchor, clone(S.pos)); render();
+      toast(was === 'MANUAL' ? 'Stopped' : 'Stopped · ' + was + ' ended, back in MANUAL'); return;
+    }
+    if (S.menu) {
+      if (b === 'up') S.menuIdx = (S.menuIdx + PAGES.length - 1) % PAGES.length;
+      else if (b === 'down') S.menuIdx = (S.menuIdx + 1) % PAGES.length;
+      else if (b === 'a') { S.page = PAGES[S.menuIdx].id; S.menu = false; }
+      else if (b === 'b' || b === 'back') S.menu = false;
+      render(); return;
+    }
+    if (b === 'back') { S.menu = true; S.menuIdx = Math.max(0, PAGES.findIndex(p => p.id === S.page)); render(); return; }
+    if ((b === 'lb' || b === 'rb') && S.page === 'settings') {
+      S.motorTab = (S.motorTab + (b === 'rb' ? 1 : MOTORS.length - 1)) % MOTORS.length; S.sel.settings = 0; render(); return;
+    }
+    if (b === 'lb' || b === 'rb') {
+      S.speed = clamp(S.speed + (b === 'rb' ? 1 : -1), 1, 10); render(); toast('Speed ' + S.speed + ' / 10'); return;
+    }
+    if (S.page === 'dash') { if (b === 'b') return; if (b === 'a') toast('Open the menu with BACK'); return; }
+    if (b === 'b') { S.page = 'dash'; render(); return; }
+    if (S.page === 'mode') {
+      if (b === 'left' || b === 'up') S.sel.mode = (S.sel.mode + 2) % 3;
+      else if (b === 'right' || b === 'down') S.sel.mode = (S.sel.mode + 1) % 3;
+      else if (b === 'a') {
+        const m = MODES[S.sel.mode].id;
+        if (m === 'LEARN') { S.confirm = { title: 'Start a new recording?', text: `This replaces the saved path (${pathLen()} samples, ${pathSec()} s). Press A to record, B to cancel.`, go: () => setMode('LEARN') }; render(); return; }
+        setMode(m); return;
+      }
+      render(); return;
+    }
+    if (S.page === 'system') return;
+    const rows = ROWS[S.page](); const i = S.sel[S.page] || 0; const r = rows[i];
+    if (b === 'up') S.sel[S.page] = (i + rows.length - 1) % rows.length;
+    else if (b === 'down') S.sel[S.page] = (i + 1) % rows.length;
+    else if (b === 'left' || b === 'right') {
+      const dir = b === 'right' ? 1 : -1;
+      if (r.off && r.off()) { toast('Turn soft limits on first'); return; }
+      if (r.kind === 'toggle') r.set(!r.get());
+      else if (r.kind === 'choice') r.set(r.get() + dir);
+      else if (!r.kind) r.set(+(r.get() + dir * r.step * (shift ? 5 : 1)).toFixed(1));
+    } else if (b === 'a') {
+      if (r.kind === 'action') r.act();
+      else if (r.kind === 'toggle') r.set(!r.get());
+    }
+    render();
+  }
+
+  const KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'a', Escape: 'b', Backspace: 'b',
+    KeyM: 'back', Space: 'start', KeyE: 'estop', KeyR: 'reset', BracketLeft: 'lb', BracketRight: 'rb' };
+  const DRIVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyI', 'KeyJ', 'KeyK', 'KeyL', 'KeyZ', 'KeyX', 'ArrowUp', 'ArrowDown'];
+  document.addEventListener('keydown', e => {
+    if (e.target.closest && e.target.closest('button, summary') && (e.code === 'Enter' || e.code === 'Space')) return;
+    if (e.code === 'KeyH') { e.preventDefault(); S.help = !S.help; render(); return; }
+    if (DRIVE.includes(e.code)) {
+      e.preventDefault();
+      if (S.help) { press('a'); return; }
+      KEYHELD[e.code] = true;
+      if (!e.code.startsWith('Arrow')) return;
+    }
+    const b = KEYS[e.code]; if (!b) return;
+    e.preventDefault(); if (e.repeat && (b === 'a' || b === 'b' || b === 'back' || b === 'start')) return;
+    press(b, e.shiftKey);
+  });
+  document.addEventListener('keyup', e => { delete KEYHELD[e.code]; });
+  window.addEventListener('blur', () => { for (const k in KEYHELD) delete KEYHELD[k]; });
+  document.querySelectorAll('.vb').forEach(el => el.addEventListener('click', e => press(el.dataset.b, e.shiftKey)));
+
+
+  /* ---------- real gamepad (browser Gamepad API) ---------- */
+  const STD = { a: 0, b: 1, back: 8, start: 9, lb: 4, rb: 5, estop: null, up: 12, down: 13, left: 14, right: 15 };
+  const ACTS = [['a', 'A · select'], ['b', 'B · back'], ['back', 'BACK · menu'], ['start', 'START · stop'], ['lb', 'LB'], ['rb', 'RB'],
+    ['up', 'D-pad up'], ['down', 'D-pad down'], ['left', 'D-pad left'], ['right', 'D-pad right'], ['estop', 'E-stop (optional)']];
+  const PAD = { map: Object.assign({}, STD), prev: [], learn: null, rep: {}, combo: 0, blocked: false, lastSig: '',
+    axes: [], trig: [0, 0], dpad: { up: false, down: false } };
+  try { Object.assign(PAD.map, JSON.parse(localStorage.getItem('armui.padmap') || '{}')); } catch (e) { /* storage unavailable */ }
+  const saveMap = () => { try { localStorage.setItem('armui.padmap', JSON.stringify(PAD.map)); } catch (e) { /* ignore */ } };
+  function renderMaps() {
+    $('maps').innerHTML = ACTS.map(([k, n]) => `<button class="mapbtn ${PAD.learn === k ? 'learn' : ''}" data-act="${k}">${n}<span>${PAD.learn === k ? 'press a button...' : PAD.map[k] == null ? 'none' : 'button ' + PAD.map[k]}</span></button>`).join('');
+    $('maps').querySelectorAll('.mapbtn').forEach(b => b.addEventListener('click', () => { PAD.learn = PAD.learn === b.dataset.act ? null : b.dataset.act; renderMaps(); }));
+  }
+  $('mapreset').addEventListener('click', () => { PAD.map = Object.assign({}, STD); PAD.learn = null; saveMap(); renderMaps(); });
+  renderMaps();
+
+  /* hat switch reported as one axis (common for DirectInput pads): -1 up ... 1 up-left, above 1.1 released */
+  function hatDirs(gp) {
+    const out = { up: false, down: false, left: false, right: false };
+    if (gp.mapping === 'standard' || gp.axes.length < 10) return out;
+    const v = gp.axes[9];
+    if (v > 1.1 || v < -1.1) return out;
+    const n = Math.round((v + 1) / (2 / 7));      /* 0 up, 1 up-right, 2 right ... 7 up-left */
+    out.up = n === 0 || n === 1 || n === 7; out.right = n >= 1 && n <= 3; out.down = n >= 3 && n <= 5; out.left = n >= 5 && n <= 7;
+    return out;
+  }
+  function pollPad(now) {
+    let pads = [];
+    try { pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : []; }
+    catch (e) {
+      if (!PAD.blocked) { PAD.blocked = true; $('padstatus').className = 'padstatus blocked'; $('padtext').textContent = 'This viewer blocks controller access. Open the page in Chrome or Edge on the computer the controller is plugged into.'; }
+      return;
+    }
+    const gp = pads.find(p => p && p.connected);
+    PAD.axes = gp ? Array.from(gp.axes) : []; PAD.trig = [0, 0]; PAD.dpad = { up: false, down: false };
+    if (!gp) {
+      if (PAD.lastSig !== 'none') { PAD.lastSig = 'none'; $('padstatus').className = 'padstatus'; $('padtext').textContent = 'No controller yet. Plug it into this computer and press any button on it.'; }
+      return;
+    }
+    const sig = gp.id + gp.mapping;
+    if (PAD.lastSig !== sig) {
+      PAD.lastSig = sig; $('padstatus').className = 'padstatus on';
+      $('padtext').textContent = gp.id + (gp.mapping === 'standard' ? ' · standard layout' : ' · custom layout: use Button mapping if buttons feel wrong');
+    }
+    const pressed = gp.buttons.map(b => b.pressed || b.value > 0.5);
+    /* live view */
+    $('padbtns').innerHTML = pressed.map((v, i) => `<i class="${v ? 'on' : ''}">${i}</i>`).join('');
+    $('padaxes').innerHTML = gp.axes.map((v, i) => `<span class="axis">${i}<span class="bar"><b style="left:${((clamp(v, -1, 1) + 1) * 50).toFixed(0)}%"></b></span>${v.toFixed(2)}</span>`).join('');
+    /* learning a button */
+    if (PAD.learn) {
+      const i = pressed.findIndex((v, k) => v && !PAD.prev[k]);
+      if (i >= 0) { PAD.map[PAD.learn] = i; PAD.learn = null; saveMap(); renderMaps(); }
+      PAD.prev = pressed; return;
+    }
+    const m = PAD.map, hat = hatDirs(gp), ax = gp.axes;
+    PAD.dpad = { up: (m.up != null && pressed[m.up]) || hat.up, down: (m.down != null && pressed[m.down]) || hat.down };
+    if (gp.mapping === 'standard' && gp.buttons.length > 7) PAD.trig = [gp.buttons[6].value, gp.buttons[7].value];
+    const nav = S.page !== 'dash' || S.menu || S.confirm;
+    const held = {
+      up: (m.up != null && pressed[m.up]) || hat.up || (nav && (ax[1] ?? 0) < -0.6),
+      down: (m.down != null && pressed[m.down]) || hat.down || (nav && (ax[1] ?? 0) > 0.6),
+      left: (m.left != null && pressed[m.left]) || hat.left || (nav && (ax[0] ?? 0) < -0.6),
+      right: (m.right != null && pressed[m.right]) || hat.right || (nav && (ax[0] ?? 0) > 0.6) };
+    /* D-pad with auto-repeat: first step at once, then every 130 ms after 380 ms */
+    for (const d of ['up', 'down', 'left', 'right']) {
+      if (held[d]) {
+        if (!PAD.rep[d]) { PAD.rep[d] = now + 380; press(d, false); }
+        else if (now >= PAD.rep[d]) { PAD.rep[d] = now + 130; press(d, false); }
+      } else PAD.rep[d] = 0;
+    }
+    for (const k of ['a', 'b', 'back', 'start', 'lb', 'rb', 'estop']) {
+      const i = m[k];
+      if (i != null && pressed[i] && !PAD.prev[i]) press(k, false);
+    }
+    /* START + BACK held 2 s resets an e-stop */
+    if (S.estop && m.start != null && m.back != null && pressed[m.start] && pressed[m.back]) {
+      if (!PAD.combo) PAD.combo = now; else if (now - PAD.combo > 2000) { PAD.combo = 0; press('reset', false); }
+    } else PAD.combo = 0;
+    PAD.prev = pressed;
+  }
+  window.addEventListener('gamepadconnected', () => { PAD.lastSig = ''; });
+  window.addEventListener('gamepaddisconnected', () => { PAD.lastSig = ''; });
+
+
+  /* ---------- driving the simulated arm (sticks, triggers, D-pad, or keys) ---------- */
+  function driveInput() {
+    const k = KEYHELD, ax = PAD.axes, dz = saved.dead / 128;
+    const st = v => { v = v || 0; return Math.abs(v) < dz ? 0 : (v - Math.sign(v) * dz) / (1 - dz); };
+    const key = (pos, neg) => (k[pos] ? 1 : 0) - (k[neg] ? 1 : 0);
+    const inv = saved.invertY ? -1 : 1;
+    return {
+      base: clamp(st(ax[0]) + key('KeyD', 'KeyA'), -1, 1),
+      shoulder: clamp(-st(ax[1]) * inv + key('KeyW', 'KeyS'), -1, 1),
+      wrist2: clamp(st(ax[2]) + key('KeyL', 'KeyJ'), -1, 1),
+      elbow: clamp(-st(ax[3]) + key('KeyI', 'KeyK'), -1, 1),
+      wrist1: clamp((PAD.dpad.up ? 1 : 0) - (PAD.dpad.down ? 1 : 0) + key('ArrowUp', 'ArrowDown'), -1, 1),
+      grip: clamp((PAD.trig[1] || 0) - (PAD.trig[0] || 0) + key('KeyX', 'KeyZ'), -1, 1),   /* + opens, - closes */
+    };
+  }
+  function applyDrive(dt) {
+    const v = driveInput(), lvl = S.speed / 10;
+    const mv = (k, d) => { if (d) S.pos[k] = clamp(S.pos[k] + d * saved.motor[k].speed * lvl * dt, saved.lim[k][0], saved.lim[k][1]); };
+    mv('shoulder', v.shoulder); mv('elbow', v.elbow); mv('wrist1', v.wrist1); mv('wrist2', v.wrist2);
+    if (v.grip > 0) {
+      S.gripMsg = false;
+      S.pos.gripper = clamp(S.pos.gripper + v.grip * saved.motor.gripper.speed * lvl * dt, saved.lim.gripper[0], saved.lim.gripper[1]);
+    } else if (v.grip < 0 && !S.gripMsg) {
+      const stop = Math.max(saved.gripStop, saved.lim.gripper[0]);
+      const nx = S.pos.gripper + v.grip * saved.closeSpeed * dt;
+      if (nx <= stop) {
+        S.pos.gripper = Math.min(saved.lim.gripper[1], stop + saved.backoff); S.gripMsg = true;
+        toast('Grip stop reached at ' + stop + '° · backed off ' + saved.backoff + '° to protect the servo');
+      } else S.pos.gripper = nx;
+    } else if (v.grip === 0) S.gripMsg = false;
+    if (v.base) {
+      let nb = S.base + v.base * saved.baseSpeed * lvl * dt;
+      if (saved.baseOn) nb = clamp(nb, saved.baseMin, saved.baseMax);
+      S.base = nb;
+    }
+  }
+
+  /* ---------- simulation ---------- */
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    S.up += dt;
+    const driving = S.page === 'dash' && !S.menu && !S.confirm && !S.help && S.mode !== 'AUTO';
+    if (!S.estop) {
+      if (S.mode === 'AUTO' && S.path.length >= 10) {
+        S.t += dt;
+        const smp = S.path[Math.floor(S.t / 0.02) % S.path.length];
+        Object.assign(S.pos, smp.pos); S.base = smp.base;
+      } else if (S.mode === 'AUTO') {
+        S.t += dt;
+        const p = S.t / (REC_SAMPLES * 0.02) * Math.PI * 2;
+        S.pos.shoulder = clamp(70 + 35 * Math.sin(p), lim('shoulder')[0], lim('shoulder')[1]);
+        S.pos.elbow = clamp(60 + 30 * Math.sin(p * 2 + 1), lim('elbow')[0], lim('elbow')[1]);
+        S.pos.wrist1 = clamp(95 + 40 * Math.sin(p + 2), lim('wrist1')[0], lim('wrist1')[1]);
+        S.pos.wrist2 = clamp(90 + 50 * Math.sin(p * 1.5), lim('wrist2')[0], lim('wrist2')[1]);
+        S.pos.gripper = clamp(Math.max(S.cfg.gripStop, 75 + 40 * Math.sin(p * 2)), lim('gripper')[0], lim('gripper')[1]);
+        S.base = 2344 + 900 * Math.sin(p);
+      } else if (driving) {
+        applyDrive(dt);
+      }
+      if (S.mode === 'LEARN') {
+        S.recAcc += dt;
+        while (S.recAcc >= 0.02) { S.recAcc -= 0.02; if (S.path.length < 30000) S.path.push({ pos: clone(S.pos), base: S.base }); }
+        S.rec = S.path.length;
+      }
+      if (S.page === 'system' && S.mode !== 'AUTO') S.t += dt;
+    }
+    pollPad(now);
+    drawLive();
+    if (Math.floor(S.up) !== Math.floor(S.up - dt)) renderTop();
+    requestAnimationFrame(tick);
+  }
+
+  /* ---------- fit the 1024x600 screen to the page ---------- */
+  function fit() {
+    const f = $('fit'), s = $('screen');
+    const k = Math.min(1, f.clientWidth / 1024);
+    s.style.transform = `scale(${k})`;
+    f.style.height = (600 * k) + 'px';
+  }
+  window.addEventListener('resize', fit);
+  fit(); render();
+  $('screen').addEventListener('click', () => $('screen').focus());
+  requestAnimationFrame(tick);
+})();
+</script>

@@ -1,0 +1,78 @@
+{
+	"version": "2.0.0",
+	"options": {
+		"shell": {
+			"executable": "cmd.exe",
+			"args": ["/d", "/c"]
+		}
+	},
+	"tasks": [
+		{
+			"label": "QNX: build (aarch64le)",
+			"type": "shell",
+			"command": "call C:\\Users\\Dhanr\\qnx800\\qnxsdp-env.bat >nul && make PLATFORM=aarch64le",
+			"options": { "cwd": "${workspaceFolder}" },
+			"group": { "kind": "build", "isDefault": true },
+			"problemMatcher": {
+				"base": "$gcc",
+				"fileLocation": ["relative", "${workspaceFolder}"]
+			}
+		},
+		{
+			"label": "QNX: build (x86_64)",
+			"type": "shell",
+			"command": "call C:\\Users\\Dhanr\\qnx800\\qnxsdp-env.bat >nul && make PLATFORM=x86_64",
+			"options": { "cwd": "${workspaceFolder}" },
+			"group": "build",
+			"problemMatcher": {
+				"base": "$gcc",
+				"fileLocation": ["relative", "${workspaceFolder}"]
+			}
+		},
+		{
+			"label": "QNX: stop controller on Pi",
+			"type": "shell",
+			"command": "ssh -t -o MACs=hmac-sha2-256 qnxuser@169.254.251.3 \"sudo slay -f servotest; true\"",
+			"options": { "cwd": "${workspaceFolder}" },
+			"problemMatcher": []
+		},
+		{
+			"label": "QNX: deploy to Pi",
+			"type": "shell",
+			"command": "scp -o MACs=hmac-sha2-256 build\\aarch64le-debug\\servotest qnxuser@169.254.251.3:servotest",
+			"options": { "cwd": "${workspaceFolder}" },
+			"dependsOn": ["QNX: build (aarch64le)", "QNX: stop controller on Pi"],
+			"dependsOrder": "sequence",
+			"problemMatcher": []
+		},
+		{
+			"label": "QNX: deploy and run on Pi",
+			"type": "shell",
+			"command": "ssh -t -o MACs=hmac-sha2-256 qnxuser@169.254.251.3 \"chmod +x servotest && sudo ./servotest -g\"",
+			"options": { "cwd": "${workspaceFolder}" },
+			"dependsOn": "QNX: deploy to Pi",
+			"problemMatcher": []
+		},
+		{
+			"label": "QNX: watch controller log (Pi)",
+			"type": "shell",
+			"command": "ssh -t -o MACs=hmac-sha2-256 qnxuser@169.254.251.3 \"tail -f /data/home/qnxuser/servotest.log\"",
+			"options": { "cwd": "${workspaceFolder}" },
+			"problemMatcher": []
+		},
+		{
+			"label": "QNX: pad mapping test (guided)",
+			"type": "shell",
+			"command": "ssh -t -o MACs=hmac-sha2-256 qnxuser@169.254.251.3 \"sudo sh /data/home/qnxuser/padmap.sh\"",
+			"options": { "cwd": "${workspaceFolder}" },
+			"problemMatcher": []
+		},
+		{
+			"label": "QNX: clean",
+			"type": "shell",
+			"command": "call C:\\Users\\Dhanr\\qnx800\\qnxsdp-env.bat >nul && make clean",
+			"options": { "cwd": "${workspaceFolder}" },
+			"problemMatcher": []
+		}
+	]
+}

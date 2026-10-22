@@ -30,8 +30,16 @@ b17 b18  LT / RT analog
 | Top button | straight (home) pose |
 | Bottom / right button | menu choices 1 / 2 |
 | Back | menu / back (or `M` without a menu) |
-| Start | stop |
+| Start | stop (also leaves Auto) |
+| (removed 2026-10-23) Back + left / bottom / right | **mode, when started at boot (no terminal menu):** Back + left = Manual, Back + bottom = Learn (records a NEW path, erases the old one), Back + right = Auto (runs the saved path in a loop). Back alone = Manual. Start or Back leaves Auto. |
 Stick clicks and Home do not register on these pads.
+
+> **Fallback copy:** the controller setup that was confirmed working (before the Back+button mode shortcuts) is saved
+> in `backups/known-good-controller-2026-10-15/` (source + prebuilt binary + mapping table + how to restore).
+
+> **Shoulder/elbow rename (2026-10-23):** left stick Y (W/S) now moves the real shoulder = the 2-servo joint (ch 0/1); right stick Y (E/Q) moves the real elbow = ch 2. Before, these two were the other way round.
+
+> **BACK opens the on-screen menu (2026-10-23):** while it is open the sticks do not move the arm; D-pad moves, A selects, B goes back, LB/RB switch motors on Settings, START always stops. Modes are chosen on the Mode page. Without the screen program BACK still means Manual.
 
 ## Analog (proportional) control
 Stick/trigger deflection sets a per-axis `gain` (15 %–100 % of the current speed level). Dead zone ±40 of
@@ -55,3 +63,26 @@ sudo hidview           # lists HID devices known to io-hid
 sudo ./hidprobe        # prints raw reports for ~12 s (attach rc must be 0)
 sudo slog2info | grep -i hid
 ```
+
+## Haptic feedback / rumble (investigated 2026-10-12)
+Test tools live on the Pi in `/home/qnxuser` (sources are in `tools/` in this repo): `hapticprobe`
+(lists output/feature reports, sends patterns), `usbrumble` (direct USB interrupt-OUT writes; needs `io-hid`
+stopped and restarted with `io-hid -dusb; chown 36 /dev/io-hid/io-hid`), `nsrumble` (Switch Pro Controller).
+
+| Pad | Result |
+|---|---|
+| HORI `0d22:0c31` | Only an 8-byte vendor output report (page 0xFF00, usage 0x2621). Single-byte sweep, 8 common rumble formats (Xbox/PS3-style) through the HID layer AND directly to the interrupt OUT endpoint: **no vibration felt**. Probably no motor control in this HID mode. |
+| Cosmic Byte `2563:057a` | Not tested for rumble yet. |
+| Nintendo Pro Controller `057e:2009` | **Rumble works** (felt by the owner) via `libhiddi`: attach OUTPUT reports with id 0x80 / 0x01 / 0x10; send handshake `0x80: 02`, `0x80: 04`, then rumble through report 0x10 with a payload **without** the report-id byte: `[counter&0x0f][4 bytes left][4 bytes right]`. Tested bursts `28 88 60 61`, `c2 c8 03 72`, `74 be bd 6f` (which of these buzzed is not recorded; neutral = `00 01 40 40`). Sub-command 0x30 (player LEDs) and 0x48 (enable vibration) go through report 0x01. **But the Pro Controller still delivers no input reports** on QNX (no events after handshake; `hidd_get_report` polling returns a constant `00 88 80 80 80 80 ...`). |
+
+Consequence: haptics are possible only on the Pro Controller, which cannot yet be used as the input device.
+Not yet added to `servotest.c`.
+
+### Decision (2026-10-12): no haptics for now
+Owner chose to keep the Cosmic Byte **Blitz Tri-Mode** (shows up on the Pi as HORI `0d22:0c31`) as the main
+controller **without vibration**. In its default plain-HID mode it ignores output writes (every send blocks ~2 s
+and nothing vibrates). Rumble probably needs its X-Input mode, which would need a direct-USB (libusbdi) gamepad path
+in `servotest.c`; the mode-switch steps for the Blitz are unknown.
+**Warning:** one button combination tried on the pad put it into its Jieli bootloader (`4c4a:2342 "BR23UBOOT1.00"`,
+USB mass storage). Unplug and replug WITHOUT holding buttons to recover; never write files to it. Do not try random
+button combinations; get the steps from the Blitz manual first.

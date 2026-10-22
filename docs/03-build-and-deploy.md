@@ -12,7 +12,9 @@ Output: `build\aarch64le-debug\servotest`. Libraries: `-lm -lsocket -lhiddi`. Fl
 Keep the build warning-free.
 
 From VS Code (`.vscode/tasks.json`): *QNX: build (aarch64le)*, *QNX: deploy to Pi*,
-*QNX: deploy and run on Pi* (runs `sudo ./servotest -g` over an interactive SSH), *QNX: clean*.
+*QNX: stop controller on Pi*, *QNX: deploy and run on Pi* (runs `sudo ./servotest -g` over an interactive SSH),
+*QNX: clean*. Deploy first stops the auto-started copy (`sudo slay -f servotest`), otherwise two copies would fight
+over the servos/pad and `scp` would fail with "unable to open".
 
 ## Deploy
 The Pi is at `169.254.251.3` (direct cable, link-local), user `qnxuser`.

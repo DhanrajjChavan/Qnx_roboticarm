@@ -7,7 +7,9 @@ One C file plus a display driver (`tft.c`). Sections in the file are separated b
 | Thread | Priority | Job |
 |---|---|---|
 | `main` | normal | reads input bytes (stdin / serial / UDP / gamepad pipe) via `poll`, calls `handleByte()` |
-| `control_thread` | SCHED_FIFO 40 | 100 Hz loop: watchdog, ramp base speed, `updateAxis()` for each joint, recording, writes servos over I2C |
+| `estop_thread` | SCHED_FIFO 60 | polls GPIO22 every 1 ms (20 ms debounce); latches the e-stop (`estop_trigger`) |
+| `control_thread` | SCHED_FIFO 40 | 100 Hz loop: watchdog, e-stop hold, ramp base speed (+ base soft limits), `updateAxis()`, gripper protection (`gripper_protect`), recording, I2C, shared-memory publish, timing stats |
+| `ctl_thread` | SCHED_FIFO 25 | receives commands from the screen program (`arm_ctl`, MsgReceive/MsgReply): mode, settings (`cfg_set`), save, reset, base zero, e-stop test |
 | `stepper_thread` | SCHED_FIFO 50 | generates STEP pulses at the current `baseSpeed`, counts `baseSteps` |
 | `display_thread` | normal | redraws changed TFT rows every 120 ms (only if the display initialised) |
 | `persist_thread` | normal | saves `arm_state.txt` when values were still for 0.5 s |
@@ -63,6 +65,7 @@ gamepad's analog sticks give proportional control.
 
 ## Command line
 ```
-servotest [-d serial_dev | -u udp_port] [-g] [-f record_file]
+servotest [-d serial_dev | -u udp_port] [-g] [-b] [-f record_file]
   -g   enable USB gamepad(s)      -d  serial port, 115200      -u  UDP port (gamepad bridge)
+  -b   boot mode: never read stdin (stdin is /dev/null at boot); gamepad/serial/UDP only
 ```

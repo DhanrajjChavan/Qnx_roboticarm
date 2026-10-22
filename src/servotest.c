@@ -8,6 +8,8 @@
  *   ./robot_arm -d /dev/ser1       commands from a serial port (115200)
  *   ./robot_arm -u 5005            commands from UDP port 5005 (gamepad bridge)
  *   ./robot_arm -u 5005 -f my.bin  also choose the recording file
+ *   ./robot_arm -g -b              boot mode: gamepad only, never reads stdin (used by the
+ *                                  auto-start block in post_startup.sh)
  *
  * MODES
  *   M  MANUAL : drive the arm by hand.
@@ -30,7 +32,7 @@
  * HARDWARE
  *   Servos : PCA9685 on /dev/i2c1, 0x40
  *   Stepper: DIR/STEP on BCM GPIO17/27 (memory-mapped)
- *   Pot    : ADS1115 on the same I2C bus, 0x48, AIN0
+ *   Feedback: none. Everything is open loop (commanded angles; the base is counted in steps).
  *
  * RECORDING FORMAT
  *   Joint angles of all 5 axes + base step count, sampled every 20 ms.
@@ -59,26 +61,29 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/neutrino.h>
+#include <sys/syspage.h>
 #include <devctl.h>
 #include <hw/i2c.h>
 #include <poll.h>
 #include <sys/hiddi.h>
 #include <sys/hidut.h>
+#include <sys/dispatch.h>
 
 #include "tft.h"
+#include "arm_shared.h"
+#include "arm_ipc.h"
 
 /* ---------------- Hardware ---------------- */
 #define I2C_DEV              "/dev/i2c1"
 #define PCA9685_ADDR         0x40
-#define ADS1115_ADDR         0x48
 
 #define SERVO_MIN_US         500
 #define SERVO_MAX_US         2500
 #define SERVO_FREQUENCY_HZ   50
 
-#define ELBOW_LEFT           0
-#define ELBOW_RIGHT          1
-#define SHOULDER             2
+#define SHOULDER_LEFT        0       /* shoulder: two mirrored servos (ch 0 + ch 1) */
+#define SHOULDER_RIGHT       1
+#define ELBOW                2       /* elbow: one servo */
 #define WRIST_1              3
 #define WRIST_2              4
 #define GRIPPER              5
@@ -95,14 +100,11 @@
 #define TFT_RST_PIN          24      /* header pin 18 */
 #define TFT_CHIP             TFT_ILI9341   /* or TFT_ST7789 */
 
-#define FEEDBACK_ADC_MIN     0
-#define FEEDBACK_ADC_MAX     26400
-
 /* ---------------- Limits ---------------- */
-#define ELBOW_MIN            10
-#define ELBOW_MAX            180
-#define SHOULDER_MIN         10
+#define SHOULDER_MIN         10      /* per servo of the mirrored pair (ch 0/1) */
 #define SHOULDER_MAX         180
+#define ELBOW_MIN            10      /* ch 2 */
+#define ELBOW_MAX            180
 #define WRIST1_MIN           10
 #define WRIST1_MAX           180
 #define WRIST2_MIN           10
@@ -111,17 +113,17 @@
 #define GRIPPER_MAX          120
 
 /* ---------------- Straight pose (power-on pose) ---------------- */
-#define ELBOW_HOME           60
-#define SHOULDER_HOME        90
+#define SHOULDER_HOME        60
+#define ELBOW_HOME           90
 #define WRIST1_HOME          80
 #define WRIST2_HOME          60
 #define GRIPPER_START        63
 
-#define ELBOW_SUM            (ELBOW_HOME + ELBOW_HOME)
+#define SHOULDER_SUM         (SHOULDER_HOME + SHOULDER_HOME)
 #define MAXF(a, b)           ((a) > (b) ? (a) : (b))
 #define MINF(a, b)           ((a) < (b) ? (a) : (b))
-#define ELBOW_L_MIN          MAXF(ELBOW_SUM - ELBOW_MAX, ELBOW_MIN)
-#define ELBOW_L_MAX          MINF(ELBOW_SUM - ELBOW_MIN, ELBOW_MAX)
+#define SHOULDER_L_MIN       MAXF(SHOULDER_SUM - SHOULDER_MAX, SHOULDER_MIN)
+#define SHOULDER_L_MAX       MINF(SHOULDER_SUM - SHOULDER_MIN, SHOULDER_MAX)
 
 /* ---------------- Speed tuning ---------------- */
 #define SHOULDER_MAX_DPS     90.0f
@@ -144,13 +146,15 @@
 
 #define PRIO_STEPPER         50
 #define PRIO_CONTROL         40
+#define PRIO_CTL             25          /* command task (messages from the screen program) */
 
 /* ---------------- Record / playback ---------------- */
 #define SAMPLE_TICKS         2           /* one sample per 2 control ticks = 20 ms */
 #define MAX_SAMPLES          30000       /* 10 minutes */
 #define LOOP_PAUSE_TICKS     50          /* 0.5 s pause between loop cycles */
 #define BASE_TRACK_KP        15.0f       /* steps/s of correction per step of error */
-#define RECORD_MAGIC         0x41524D31u /* "ARM1" */
+#define RECORD_MAGIC         0x41524D32u /* "ARM2": axis 0 = shoulder pair (ch 0/1), axis 1 = elbow (ch 2) */
+#define RECORD_MAGIC_V1      0x41524D31u /* "ARM1": axes 0 and 1 were the other way round; swapped on load */
 #define DEFAULT_RECORD_FILE  "arm_record.bin"
 #define STATE_FILE           "arm_state.txt"   /* speed level, joint angles, base steps */
 
@@ -178,8 +182,8 @@ typedef struct {
 } Axis;
 
 static Axis axes[AXIS_COUNT] = {
-    {"Shoulder", SHOULDER_MIN, SHOULDER_MAX, SHOULDER_HOME, SHOULDER_MAX_DPS, SHOULDER_HOME, 0, 0, false, 0},
-    {"Elbow",    ELBOW_L_MIN,  ELBOW_L_MAX,  ELBOW_HOME,    ELBOW_MAX_DPS,    ELBOW_HOME,    0, 0, false, 0},
+    {"Shoulder", SHOULDER_L_MIN, SHOULDER_L_MAX, SHOULDER_HOME, SHOULDER_MAX_DPS, SHOULDER_HOME, 0, 0, false, 0},
+    {"Elbow",    ELBOW_MIN,      ELBOW_MAX,      ELBOW_HOME,    ELBOW_MAX_DPS,    ELBOW_HOME,    0, 0, false, 0},
     {"Wrist 1",  WRIST1_MIN,   WRIST1_MAX,   WRIST1_HOME,   WRIST1_MAX_DPS,   WRIST1_HOME,   0, 0, false, 0},
     {"Wrist 2",  WRIST2_MIN,   WRIST2_MAX,   WRIST2_HOME,   WRIST2_MAX_DPS,   WRIST2_HOME,   0, 0, false, 0},
     {"Gripper",  GRIPPER_MIN,  GRIPPER_MAX,  GRIPPER_START, GRIPPER_MAX_DPS,  GRIPPER_START, 0, 0, false, 0},
@@ -238,7 +242,6 @@ static int  g_i2c = -1;
 static bool pwmReady = false;
 static uint16_t lastTicks[16];
 static pthread_mutex_t i2c_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t ads_lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile uint32_t *gpio = NULL;
 
 /* ---------------- Time helpers ---------------- */
@@ -305,25 +308,6 @@ static int i2c_send(uint8_t slave, const uint8_t *data, size_t len)
     return rc;
 }
 
-static int i2c_recv(uint8_t slave, uint8_t *out, size_t len)
-{
-    uint8_t buf[sizeof(i2c_recv_t) + 8];
-    i2c_recv_t *h = (i2c_recv_t *)buf;
-    int rc;
-
-    if (len > 8) return EINVAL;
-    h->slave.addr = slave;
-    h->slave.fmt  = I2C_ADDRFMT_7BIT;
-    h->len        = (uint32_t)len;
-    h->stop       = 1;
-
-    pthread_mutex_lock(&i2c_lock);
-    rc = devctl(g_i2c, DCMD_I2C_RECV, buf, sizeof(*h) + len, NULL);
-    pthread_mutex_unlock(&i2c_lock);
-    if (rc == 0) memcpy(out, buf + sizeof(*h), len);
-    return rc;
-}
-
 /* ---------------- PCA9685 ---------------- */
 static int pca_write_reg(uint8_t reg, uint8_t val)
 {
@@ -361,51 +345,15 @@ static void setServoAngle(uint8_t channel, float angle)
 static void writeAxis(int id, float a)
 {
     switch (id) {
-    case AX_SHOULDER: setServoAngle(SHOULDER, a); break;
-    case AX_ELBOW:
-        setServoAngle(ELBOW_LEFT, a);
-        setServoAngle(ELBOW_RIGHT, ELBOW_SUM - a);
+    case AX_SHOULDER:
+        setServoAngle(SHOULDER_LEFT, a);
+        setServoAngle(SHOULDER_RIGHT, SHOULDER_SUM - a);
         break;
+    case AX_ELBOW:    setServoAngle(ELBOW, a); break;
     case AX_WRIST1:  setServoAngle(WRIST_1, a); break;
     case AX_WRIST2:  setServoAngle(WRIST_2, a); break;
     case AX_GRIPPER: setServoAngle(GRIPPER, a); break;
     }
-}
-
-/* ---------------- ADS1115 pot feedback ---------------- */
-static int ads_read_raw(int16_t *out)
-{
-    const uint8_t cfg[3] = { 0x01, 0xC3, 0xE3 };   /* single-shot AIN0, +/-4.096V, 860 SPS */
-    const uint8_t ptr = 0x00;
-    uint8_t r[2];
-    int rc;
-
-    pthread_mutex_lock(&ads_lock);
-    if ((rc = i2c_send(ADS1115_ADDR, cfg, 3)) == 0) {
-        usleep(2000);
-        if ((rc = i2c_send(ADS1115_ADDR, &ptr, 1)) == 0)
-            rc = i2c_recv(ADS1115_ADDR, r, 2);
-    }
-    pthread_mutex_unlock(&ads_lock);
-    if (rc) return rc;
-    *out = (int16_t)(((uint16_t)r[0] << 8) | r[1]);
-    return 0;
-}
-
-static int readServoFeedbackAngle(void)
-{
-    long total = 0;
-    int good = 0;
-    for (int i = 0; i < 8; ++i) {
-        int16_t v;
-        if (ads_read_raw(&v) == 0) { total += v; good++; }
-    }
-    if (!good) return -1;
-    long raw = total / good;
-    long ang = (raw - FEEDBACK_ADC_MIN) * 180L / (FEEDBACK_ADC_MAX - FEEDBACK_ADC_MIN);
-    if (ang < 0) ang = 0;
-    if (ang > 180) ang = 180;
-    return (int)ang;
 }
 
 /* ---------------- Recording file ---------------- */
@@ -438,13 +386,17 @@ static int rec_load(void)
     RecHeader h;
     FILE *f = fopen(recordFile, "rb");
     if (!f) return errno;
-    if (fread(&h, sizeof(h), 1, f) != 1 || h.magic != RECORD_MAGIC ||
+    if (fread(&h, sizeof(h), 1, f) != 1 || (h.magic != RECORD_MAGIC && h.magic != RECORD_MAGIC_V1) ||
         h.sampleSize != sizeof(Sample) || h.count > MAX_SAMPLES ||
         fread(rec, sizeof(Sample), h.count, f) != h.count) {
         fclose(f);
         return EINVAL;
     }
     fclose(f);
+    if (h.magic == RECORD_MAGIC_V1)              /* old file: shoulder and elbow columns were swapped */
+        for (uint32_t i = 0; i < h.count; ++i) {
+            float t = rec[i].pos[AX_SHOULDER]; rec[i].pos[AX_SHOULDER] = rec[i].pos[AX_ELBOW]; rec[i].pos[AX_ELBOW] = t;
+        }
     recCount = h.count;
     return 0;
 }
@@ -478,7 +430,7 @@ static int state_save(const StateSnap *s)
     snprintf(tmp, sizeof(tmp), "%s.tmp", stateFile);
     FILE *f = fopen(tmp, "w");
     if (!f) return errno;
-    fprintf(f, "ARMSTATE1 %d %.1f %.1f %.1f %.1f %.1f %ld\n", s->level,
+    fprintf(f, "ARMSTATE2 %d %.1f %.1f %.1f %.1f %.1f %ld\n", s->level,
             s->pos10[AX_SHOULDER] / 10.0, s->pos10[AX_ELBOW] / 10.0, s->pos10[AX_WRIST1] / 10.0,
             s->pos10[AX_WRIST2] / 10.0, s->pos10[AX_GRIPPER] / 10.0, s->base);
     if (fflush(f) != 0 || ferror(f)) { int e = errno ? errno : EIO; fclose(f); return e; }
@@ -497,7 +449,8 @@ static bool state_load(void)
     if (!f) return false;
     int n = fscanf(f, "%15s %d %f %f %f %f %f %ld", tag, &level, &p[0], &p[1], &p[2], &p[3], &p[4], &base);
     fclose(f);
-    if (n != 8 || strcmp(tag, "ARMSTATE1")) return false;
+    if (n != 8 || (strcmp(tag, "ARMSTATE2") && strcmp(tag, "ARMSTATE1"))) return false;
+    if (!strcmp(tag, "ARMSTATE1")) { float t = p[0]; p[0] = p[1]; p[1] = t; }   /* old order: elbow pair was 2nd */
 
     speedLevel = level < 1 ? 1 : level > SPEED_LEVEL_MAX ? SPEED_LEVEL_MAX : level;
     for (int i = 0; i < AXIS_COUNT; ++i) {
@@ -526,6 +479,205 @@ static void *persist_thread(void *arg)
         prev = cur;
     }
     return NULL;
+}
+
+/* ---------------- Settings that can be changed from the screen (arm_config.txt) ----------------
+ * The factory values are the #defines above and are never changed. The live copy can only be NARROWED (limits) or
+ * SLOWED DOWN (speeds) from the screen; it is applied at once and written to CONFIG_FILE on Save. */
+#define CONFIG_FILE          "arm_config.txt"
+#define GRIP_STOP_DEFAULT    40.0f      /* the gripper never closes past this angle (protects the servo) */
+#define CLOSE_SPEED_DEFAULT  30.0f      /* deg/s while closing */
+#define BACKOFF_DEFAULT      2.0f       /* deg opened again after reaching the grip stop */
+#define HOLD_S_DEFAULT       3.0f       /* max seconds of continuous closing */
+
+typedef struct {
+    float lo[AXIS_COUNT], hi[AXIS_COUNT], home[AXIS_COUNT], dps[AXIS_COUNT];
+    float gripStop, closeSpeed, backoff, holdS;
+    int   baseOn;
+    long  baseLo, baseHi;
+    float baseSpeed, stepsDeg;
+} Cfg;
+
+static Cfg cfg, cfgSaved, cfgFactory;
+static const char *configFile = CONFIG_FILE;
+
+/* events for the screen, e-stop state, raw pad input and control timing (published in shared memory) */
+static volatile uint32_t evSeq;
+static volatile int evCode;
+static volatile int estopLatched, estopSource;
+static volatile uint8_t padRaw[12];
+static volatile int padVid, padPid;
+static volatile int ctlExecUs, ctlExecMaxUs, ctlLateMaxUs;
+static volatile uint32_t ctlMisses, ctlMsgs;
+
+static void ev_post(int code) { evCode = code; evSeq++; }
+
+static void cfg_factory(Cfg *c)
+{
+    memset(c, 0, sizeof(*c));
+    for (int i = 0; i < AXIS_COUNT; ++i) {
+        c->lo[i] = axes[i].minAngle; c->hi[i] = axes[i].maxAngle;
+        c->home[i] = axes[i].home;   c->dps[i] = axes[i].maxSpeed;
+    }
+    c->gripStop = GRIP_STOP_DEFAULT; c->closeSpeed = CLOSE_SPEED_DEFAULT;
+    c->backoff = BACKOFF_DEFAULT;    c->holdS = HOLD_S_DEFAULT;
+    c->baseOn = 0; c->baseLo = -4000; c->baseHi = 4000;
+    c->baseSpeed = BASE_MAX_SPS; c->stepsDeg = 0;
+}
+
+/* push the live settings into the axes (g_lock held, or before the threads start) */
+static void cfg_apply(void)
+{
+    for (int i = 0; i < AXIS_COUNT; ++i) {
+        axes[i].minAngle = cfg.lo[i]; axes[i].maxAngle = cfg.hi[i];
+        axes[i].home = cfg.home[i];   axes[i].maxSpeed = cfg.dps[i];
+    }
+    if (cfg.gripStop > axes[AX_GRIPPER].minAngle) axes[AX_GRIPPER].minAngle = cfg.gripStop;   /* grip stop */
+}
+
+/* Check and store one setting (g_lock held). EOK, EINVAL = outside the allowed range,
+ * EBUSY = the joint is outside the new range (move it inside first, so nothing jumps). */
+static int cfg_set(int param, int j, float v)
+{
+    const Cfg *F = &cfgFactory;
+    if (param >= P_LO && param <= P_SPEED) {
+        if (j < 0 || j >= AXIS_COUNT) return EINVAL;
+        float pos = axes[j].pos;
+        switch (param) {
+        case P_LO:
+            if (v < F->lo[j] || v > cfg.hi[j] - 5) return EINVAL;
+            if (j != AX_GRIPPER && v > pos + 0.5f) return EBUSY;
+            cfg.lo[j] = v;
+            if (cfg.home[j] < v) cfg.home[j] = v;
+            if (j == AX_GRIPPER && cfg.gripStop < v) cfg.gripStop = v;
+            break;
+        case P_HI:
+            if (v > F->hi[j] || v < cfg.lo[j] + 5) return EINVAL;
+            if (v < pos - 0.5f) return EBUSY;
+            cfg.hi[j] = v;
+            if (cfg.home[j] > v) cfg.home[j] = v;
+            if (j == AX_GRIPPER && cfg.gripStop > v - 5) cfg.gripStop = v - 5;
+            break;
+        case P_HOME:
+            if (v < cfg.lo[j] || v > cfg.hi[j]) return EINVAL;
+            cfg.home[j] = v;
+            break;
+        case P_SPEED:
+            if (v < 5 || v > F->dps[j]) return EINVAL;
+            cfg.dps[j] = v;
+            if (j == AX_GRIPPER && cfg.closeSpeed > v) cfg.closeSpeed = v;
+            break;
+        }
+    } else switch (param) {
+        case P_GRIP_STOP:   if (v < cfg.lo[AX_GRIPPER] || v > cfg.hi[AX_GRIPPER] - 5) return EINVAL; cfg.gripStop = v; break;
+        case P_CLOSE_SPEED: if (v < 5 || v > cfg.dps[AX_GRIPPER]) return EINVAL; cfg.closeSpeed = v; break;
+        case P_BACKOFF:     if (v < 0 || v > 5) return EINVAL; cfg.backoff = v; break;
+        case P_HOLD_S:      if (v < 1 || v > 10) return EINVAL; cfg.holdS = v; break;
+        case P_BASE_ON:
+            if (v > 0.5f && (baseSteps < cfg.baseLo || baseSteps > cfg.baseHi)) return EBUSY;
+            cfg.baseOn = v > 0.5f;
+            break;
+        case P_BASE_LO:
+            if (v < -50000 || v > cfg.baseHi - 200) return EINVAL;
+            if (cfg.baseOn && v > baseSteps) return EBUSY;
+            cfg.baseLo = lroundf(v);
+            break;
+        case P_BASE_HI:
+            if (v > 50000 || v < cfg.baseLo + 200) return EINVAL;
+            if (cfg.baseOn && v < baseSteps) return EBUSY;
+            cfg.baseHi = lroundf(v);
+            break;
+        case P_BASE_SPEED:  if (v < 60 || v > F->baseSpeed) return EINVAL; cfg.baseSpeed = v; break;
+        case P_STEPS_DEG:   if (v < 0 || v > 200) return EINVAL; cfg.stepsDeg = v; break;
+        default:            return EINVAL;
+    }
+    cfg_apply();
+    return EOK;
+}
+
+/* factory values for one motor (0..4 joints, 5 = base); live, not saved (g_lock held) */
+static int cfg_reset(int j)
+{
+    const Cfg *F = &cfgFactory;
+    if (j >= 0 && j < AXIS_COUNT) {
+        cfg.lo[j] = F->lo[j]; cfg.hi[j] = F->hi[j]; cfg.home[j] = F->home[j]; cfg.dps[j] = F->dps[j];
+        if (j == AX_GRIPPER) { cfg.gripStop = F->gripStop; cfg.closeSpeed = F->closeSpeed; cfg.backoff = F->backoff; cfg.holdS = F->holdS; }
+    } else if (j == AXIS_COUNT) {
+        cfg.baseOn = F->baseOn; cfg.baseLo = F->baseLo; cfg.baseHi = F->baseHi;
+        cfg.baseSpeed = F->baseSpeed; cfg.stepsDeg = F->stepsDeg;
+    } else return EINVAL;
+    cfg_apply();
+    return EOK;
+}
+
+/* atomic write (temp file + rename); never called with g_lock held */
+static int cfg_save(const Cfg *c)
+{
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", configFile);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return errno;
+    fprintf(f, "ARMCFG1\n");
+    for (int i = 0; i < AXIS_COUNT; ++i)
+        fprintf(f, "joint %d %.1f %.1f %.1f %.1f\n", i, c->lo[i], c->hi[i], c->home[i], c->dps[i]);
+    fprintf(f, "gripper %.1f %.1f %.1f %.1f\n", c->gripStop, c->closeSpeed, c->backoff, c->holdS);
+    fprintf(f, "base %d %ld %ld %.1f %.2f\n", c->baseOn, c->baseLo, c->baseHi, c->baseSpeed, c->stepsDeg);
+    if (fflush(f) != 0 || ferror(f)) { int e = errno ? errno : EIO; fclose(f); return e; }
+    fsync(fileno(f));
+    fclose(f);
+    return rename(tmp, configFile) ? errno : 0;
+}
+
+/* read arm_config.txt; everything is clamped so it is never wider or faster than the factory values */
+static void cfg_load(void)
+{
+    FILE *f = fopen(configFile, "r");
+    if (!f) return;
+    char line[160];
+    Cfg c = cfg;
+    int ok = 0;
+    while (fgets(line, sizeof(line), f)) {
+        int j, on;
+        float a, b, h, d;
+        long l1, l2;
+        if (!strncmp(line, "ARMCFG1", 7)) ok = 1;
+        else if (sscanf(line, "joint %d %f %f %f %f", &j, &a, &b, &h, &d) == 5 && j >= 0 && j < AXIS_COUNT) {
+            c.lo[j] = a; c.hi[j] = b; c.home[j] = h; c.dps[j] = d;
+        } else if (sscanf(line, "gripper %f %f %f %f", &a, &b, &h, &d) == 4) {
+            c.gripStop = a; c.closeSpeed = b; c.backoff = h; c.holdS = d;
+        } else if (sscanf(line, "base %d %ld %ld %f %f", &on, &l1, &l2, &a, &b) == 5) {
+            c.baseOn = on; c.baseLo = l1; c.baseHi = l2; c.baseSpeed = a; c.stepsDeg = b;
+        }
+    }
+    fclose(f);
+    if (!ok) return;
+    const Cfg *F = &cfgFactory;
+    for (int i = 0; i < AXIS_COUNT; ++i) {
+        if (c.lo[i] < F->lo[i]) c.lo[i] = F->lo[i];
+        if (c.hi[i] > F->hi[i]) c.hi[i] = F->hi[i];
+        if (c.hi[i] < c.lo[i] + 5) { c.lo[i] = F->lo[i]; c.hi[i] = F->hi[i]; }
+        if (c.home[i] < c.lo[i] || c.home[i] > c.hi[i]) c.home[i] = fminf(fmaxf(F->home[i], c.lo[i]), c.hi[i]);
+        if (c.dps[i] < 5 || c.dps[i] > F->dps[i]) c.dps[i] = F->dps[i];
+    }
+    if (c.gripStop < c.lo[AX_GRIPPER] || c.gripStop > c.hi[AX_GRIPPER] - 5)
+        c.gripStop = fmaxf(c.lo[AX_GRIPPER], fminf(GRIP_STOP_DEFAULT, c.hi[AX_GRIPPER] - 5));
+    if (c.closeSpeed < 5 || c.closeSpeed > c.dps[AX_GRIPPER]) c.closeSpeed = fminf(CLOSE_SPEED_DEFAULT, c.dps[AX_GRIPPER]);
+    if (c.backoff < 0 || c.backoff > 5) c.backoff = BACKOFF_DEFAULT;
+    if (c.holdS < 1 || c.holdS > 10) c.holdS = HOLD_S_DEFAULT;
+    if (c.baseHi < c.baseLo + 200) { c.baseLo = -4000; c.baseHi = 4000; c.baseOn = 0; }
+    if (c.baseSpeed < 60 || c.baseSpeed > F->baseSpeed) c.baseSpeed = F->baseSpeed;
+    if (c.stepsDeg < 0 || c.stepsDeg > 200) c.stepsDeg = 0;
+    cfg = c;
+    printf("Settings loaded from %s\n", configFile);
+}
+
+static void cfg_init(void)
+{
+    cfg_factory(&cfgFactory);
+    cfg = cfgFactory;
+    cfg_load();
+    cfgSaved = cfg;
+    cfg_apply();
 }
 
 /* ---------------- Motion ---------------- */
@@ -614,7 +766,7 @@ static void autoControl(float dt, float scale, float pos[], bool moved[])
         float mag = fabsf(err);
         if (mag >= 1.0f) {
             float v = sqrtf(2.0f * 0.8f * BASE_ACCEL_SPS2 * mag);   /* brake in time */
-            float vmax = BASE_MAX_SPS * scale;
+            float vmax = cfg.baseSpeed * scale;
             if (v > vmax) v = vmax;
             want = err > 0 ? v : -v;
         }
@@ -632,6 +784,8 @@ static void autoControl(float dt, float scale, float pos[], bool moved[])
         float f = (float)(pbTick % SAMPLE_TICKS) / SAMPLE_TICKS;
         for (int i = 0; i < AXIS_COUNT; ++i) {
             axes[i].pos = rec[k].pos[i] + f * (rec[k + 1].pos[i] - rec[k].pos[i]);
+            if (axes[i].pos < axes[i].minAngle) axes[i].pos = axes[i].minAngle;   /* playback obeys the live limits */
+            if (axes[i].pos > axes[i].maxAngle) axes[i].pos = axes[i].maxAngle;   /* and the gripper's grip stop */
             axes[i].vel = 0;
             axes[i].seeking = false;
             moved[i] = true;
@@ -641,14 +795,15 @@ static void autoControl(float dt, float scale, float pos[], bool moved[])
         float err = tgt - (float)baseSteps;
         if (fabsf(err) >= 1.0f || fabsf(ff) >= 1.0f) {
             want = ff + BASE_TRACK_KP * err;
-            if (want >  BASE_MAX_SPS) want =  BASE_MAX_SPS;
-            if (want < -BASE_MAX_SPS) want = -BASE_MAX_SPS;
+            if (want >  cfg.baseSpeed) want =  cfg.baseSpeed;
+            if (want < -cfg.baseSpeed) want = -cfg.baseSpeed;
         }
         pbTick++;
         break;
     }
     }
 
+    if (cfg.baseOn && ((want < 0 && baseSteps <= cfg.baseLo) || (want > 0 && baseSteps >= cfg.baseHi))) want = 0;
     rampBase(want, dt);
     for (int i = 0; i < AXIS_COUNT; ++i) pos[i] = axes[i].pos;
 }
@@ -689,6 +844,7 @@ typedef enum {
 
 static Action handleByte(char c)
 {
+    if (estopLatched) return ACT_NONE;                 /* e-stop: nothing until START + BACK reset it */
     if (ttyKeys && !padInput) c = (char)toupper((unsigned char)c);
     if (c == '.' || c == '\r' || c == '\n' || c == '\t') return ACT_NONE;
 
@@ -834,29 +990,28 @@ static void showPositions(void)
 {
     float pos[AXIS_COUNT];
     int level;
+    long steps;
     Mode m;
     uint32_t n;
 
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < AXIS_COUNT; ++i) pos[i] = axes[i].pos;
     level = speedLevel;
+    steps = baseSteps;
     m = mode;
     n = recCount;
     pthread_mutex_unlock(&g_lock);
 
-    int fb = readServoFeedbackAngle();
-
     printf("\n------ CURRENT POSITION ------\n");
     printf("Mode        : %s (%u samples recorded)\n", modeName(m), (unsigned)n);
-    printf("Elbow Left  : %ld\n", lroundf(pos[AX_ELBOW]));
-    printf("Elbow Right : %ld\n", lroundf(ELBOW_SUM - pos[AX_ELBOW]));
-    printf("Shoulder    : %ld\n", lroundf(pos[AX_SHOULDER]));
+    printf("Shoulder L  : %ld\n", lroundf(pos[AX_SHOULDER]));
+    printf("Shoulder R  : %ld\n", lroundf(SHOULDER_SUM - pos[AX_SHOULDER]));
+    printf("Elbow       : %ld\n", lroundf(pos[AX_ELBOW]));
     printf("Wrist 1     : %ld\n", lroundf(pos[AX_WRIST1]));
     printf("Wrist 2     : %ld\n", lroundf(pos[AX_WRIST2]));
     printf("Gripper     : %ld\n", lroundf(pos[AX_GRIPPER]));
     printf("Speed level : %d / %d\n", level, SPEED_LEVEL_MAX);
-    if (fb >= 0) printf("Servo pot   : %d deg (ADS1115 AIN0)\n", fb);
-    else         printf("Servo pot   : ADS1115 not responding\n");
+    printf("Base steps  : %ld (open loop, no feedback)\n", steps);
     puts("------------------------------");
     fflush(stdout);
 }
@@ -919,6 +1074,139 @@ static void *stepper_thread(void *arg)
     return NULL;
 }
 
+/* ---------------- Live state for the screen program (QNX shared memory) ---------------- */
+static arm_shared_t *shm;
+static volatile int padCount;           /* supported pads attached (set by the HID callbacks) */
+static volatile int uiMode;             /* 1 = the on-screen menu has the pad; the arm does not move */
+
+static void shm_init(void)
+{
+    int fd = shm_open(ARM_SHM_NAME, O_RDWR | O_CREAT, 0644);
+    if (fd < 0) { perror("shm_open " ARM_SHM_NAME); return; }
+    if (ftruncate(fd, sizeof(arm_shared_t)) != 0) { perror("ftruncate shm"); close(fd); return; }
+    void *p = mmap(NULL, sizeof(arm_shared_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) { perror("mmap shm"); return; }
+    shm = p;
+    memset(shm, 0, sizeof(*shm));
+    shm->magic = ARM_SHM_MAGIC;
+    shm->version = ARM_SHM_VERSION;
+    for (int i = 0; i < AXIS_COUNT && i < ARM_SHM_AXES; ++i) {
+        shm->fac_lo[i] = cfgFactory.lo[i];
+        shm->fac_hi[i] = cfgFactory.hi[i];
+        shm->fac_home[i] = cfgFactory.home[i];
+        shm->fac_dps[i] = cfgFactory.dps[i];
+    }
+    shm->base_fac_speed = cfgFactory.baseSpeed;
+    shm->base_accel = (int32_t)BASE_ACCEL_SPS2;
+}
+
+/* called by the control task after it released g_lock; never blocks */
+static void shm_publish(const float pos[], Mode m, int level, long steps, uint32_t samples, uint32_t playIdx)
+{
+    if (!shm) return;
+    __atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE);        /* odd: writing */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    shm->mode = m == MODE_LEARN ? 1 : m == MODE_AUTO ? 2 : 0;
+    shm->speed = level;
+    for (int i = 0; i < AXIS_COUNT && i < ARM_SHM_AXES; ++i) shm->pos[i] = pos[i];
+    shm->base_steps = (int32_t)steps;
+    shm->rec_count = (int32_t)samples;
+    shm->play_index = (int32_t)playIdx;
+    shm->pad_connected = padCount;
+    shm->pad_vid = padVid;
+    shm->pad_pid = padPid;
+    for (int i = 0; i < 12; ++i) shm->pad_raw[i] = padRaw[i];
+    shm->pwm_ready = pwmReady;
+    shm->ui_mode = uiMode;
+    for (int i = 0; i < AXIS_COUNT && i < ARM_SHM_AXES; ++i) {
+        shm->lo[i] = cfg.lo[i]; shm->hi[i] = cfg.hi[i]; shm->home[i] = cfg.home[i]; shm->maxdps[i] = cfg.dps[i];
+    }
+    shm->grip_stop = cfg.gripStop; shm->close_speed = cfg.closeSpeed; shm->backoff = cfg.backoff; shm->hold_s = cfg.holdS;
+    shm->base_on = cfg.baseOn; shm->base_lo = (int32_t)cfg.baseLo; shm->base_hi = (int32_t)cfg.baseHi;
+    shm->base_speed = cfg.baseSpeed; shm->steps_deg = cfg.stepsDeg;
+    shm->cfg_dirty = memcmp(&cfg, &cfgSaved, sizeof(Cfg)) != 0;
+    shm->estop = estopLatched;
+    shm->estop_source = estopSource;
+    shm->estop_pin = gpio ? (int32_t)((gpio[0x34 / 4] >> 22) & 1u) : 0;
+    shm->event_code = evCode;
+    shm->event_seq = evSeq;
+    shm->ctl_exec_us = ctlExecUs;
+    shm->ctl_exec_max_us = ctlExecMaxUs;
+    shm->ctl_late_max_us = ctlLateMaxUs;
+    shm->ctl_misses = ctlMisses;
+    shm->ctl_msgs = ctlMsgs;
+    shm->heartbeat++;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    __atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE);        /* even: done */
+}
+
+/* ---------------- Emergency stop (GPIO22 button, highest-priority task) ----------------
+ * Normally-open button between GPIO22 (header pin 15) and 3.3 V, internal pull-down: pressed = HIGH.
+ * Latches: everything stops and stays stopped until START + BACK are held for 2 s (and the button is released).
+ * The safe-pose move is not active yet (the owner will give the pose). */
+#define ESTOP_PIN            22
+#define ESTOP_DEBOUNCE_MS    20
+#define PRIO_ESTOP           60
+
+static int estop_pin_high(void) { return gpio ? (int)((gpio[0x34 / 4] >> ESTOP_PIN) & 1u) : 0; }
+
+static void estop_trigger(int source)
+{
+    int first = 0;
+    pthread_mutex_lock(&g_lock);
+    if (!estopLatched) {
+        first = 1;
+        estopLatched = 1;
+        estopSource = source;
+        if (mode == MODE_LEARN) { finishRecording(); saveReq = true; }
+        stopAll();
+        mode = MODE_MANUAL;
+        baseSpeed = 0;
+        ev_post(EV_ESTOP);
+    }
+    pthread_mutex_unlock(&g_lock);
+    uiMode = 0;
+    if (first) printf("E-STOP latched (%s). Hold START + BACK for 2 s to reset.\n", source == 1 ? "button" : "test from the screen");
+}
+
+static void *estop_thread(void *arg)
+{
+    (void)arg;
+    struct timespec next;
+    int high = 0;
+    clock_gettime(CLOCK_MONOTONIC, &next);
+    while (running) {
+        ts_add_ns(&next, 1000000L);                      /* 1 kHz poll */
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+        high = estop_pin_high() ? high + 1 : 0;
+        if (high == ESTOP_DEBOUNCE_MS && !estopLatched) estop_trigger(1);
+    }
+    return NULL;
+}
+
+/* Gripper protection (g_lock held): close slowly, stop at the grip stop and back off, limit the closing time.
+ * There is no gripper feedback, so the commanded angle must never be driven past the object. */
+static void gripper_protect(float scale)
+{
+    static uint64_t closingSince;
+    Axis *g = &axes[AX_GRIPPER];
+    if (g->dir >= 0) { closingSince = 0; return; }
+    uint64_t now = now_ms();
+    if (!closingSince) closingSince = now;
+    float full = g->maxSpeed * scale;
+    if (full > 0 && g->gain * full > cfg.closeSpeed) g->gain = cfg.closeSpeed / full;
+    if (g->pos <= g->minAngle + 0.05f) {
+        g->dir = 0;
+        g->target = fminf(g->pos + cfg.backoff, g->maxAngle);
+        g->seeking = cfg.backoff > 0;
+        ev_post(EV_GRIP_STOP);
+    } else if ((float)(now - closingSince) > cfg.holdS * 1000.0f) {
+        g->dir = 0;
+        ev_post(EV_GRIP_TIMEOUT);
+    }
+}
+
 static void *control_thread(void *arg)
 {
     (void)arg;
@@ -930,6 +1218,10 @@ static void *control_thread(void *arg)
     while (running) {
         ts_add_ns(&next, CONTROL_PERIOD_NS);
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+        struct timespec woke;
+        clock_gettime(CLOCK_MONOTONIC, &woke);
+        long lateUs = ((long)(woke.tv_sec - next.tv_sec) * 1000000000L + (woke.tv_nsec - next.tv_nsec)) / 1000;
+        uint64_t c0 = ClockCycles();
 
         float pos[AXIS_COUNT];
         bool  moved[AXIS_COUNT];
@@ -939,7 +1231,12 @@ static void *control_thread(void *arg)
         pthread_mutex_lock(&g_lock);
         float scale = (float)speedLevel / SPEED_LEVEL_MAX;
 
-        if (mode == MODE_AUTO) {
+        if (estopLatched) {                              /* e-stop: nothing moves until it is reset */
+            stopAll();
+            mode = MODE_MANUAL;
+            baseSpeed = 0;
+            for (int i = 0; i < AXIS_COUNT; ++i) { axes[i].vel = 0; moved[i] = false; pos[i] = axes[i].pos; }
+        } else if (mode == MODE_AUTO) {
             autoControl(dt, scale, pos, moved);
             moving = true;
         } else {
@@ -947,7 +1244,12 @@ static void *control_thread(void *arg)
                 stopAll();
                 watchdogFired = true;
             }
-            rampBase(baseDir * BASE_MAX_SPS * scale * baseGain, dt);
+            if (cfg.baseOn && ((baseDir < 0 && baseSteps <= cfg.baseLo) || (baseDir > 0 && baseSteps >= cfg.baseHi))) {
+                baseDir = 0;                             /* base soft limit */
+                ev_post(EV_BASE_LIMIT);
+            }
+            rampBase(baseDir * cfg.baseSpeed * scale * baseGain, dt);
+            gripper_protect(scale);
             moving = baseSpeed != 0;
             for (int i = 0; i < AXIS_COUNT; ++i) {
                 moved[i] = updateAxis(&axes[i], dt, scale);
@@ -974,8 +1276,12 @@ static void *control_thread(void *arg)
             }
         }
         m = mode;
+        int pubLevel = speedLevel;
+        long pubSteps = baseSteps;
+        uint32_t pubSamples = recCount, pubPlay = pbTick / SAMPLE_TICKS;
         pthread_mutex_unlock(&g_lock);
 
+        shm_publish(pos, m, pubLevel, pubSteps, pubSamples, pubPlay);
         if (watchdogFired) puts("No key signal - stopped");
         if (recFull) puts("Recording buffer full - learning stopped");
 
@@ -986,10 +1292,21 @@ static void *control_thread(void *arg)
 
         if (recFull) doSaveIfRequested();
 
-        /* Only report in MANUAL: the ADS1115 read would stall learn/auto timing */
+        /* Only report in MANUAL: printing during learn/auto would just be noise */
         doShow = wasMoving && !moving && m == MODE_MANUAL;
         if (doShow) showPositions();
         wasMoving = moving;
+
+        /* RTOS monitor: execution time and wake-up lateness of this periodic task */
+        static uint64_t cps;
+        static int maxE, maxL, ticks;
+        if (!cps) cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
+        int execUs = (int)((ClockCycles() - c0) * 1000000ULL / cps);
+        ctlExecUs = (ctlExecUs * 15 + execUs) / 16;
+        if (execUs > maxE) maxE = execUs;
+        if (lateUs > maxL) maxL = (int)lateUs;
+        if (execUs > 3000 || lateUs > 2000) ctlMisses++;
+        if (++ticks >= 100) { ctlExecMaxUs = maxE; ctlLateMaxUs = maxL; maxE = maxL = 0; ticks = 0; }
     }
     return NULL;
 }
@@ -1066,9 +1383,9 @@ static void *display_thread(void *arg)
         tft_put(3, hint2, TFT_GRAY, TFT_BLACK);
 
         snprintf(b, sizeof(b), "Base     : %ld steps", steps);                tft_put(5, b, TFT_WHITE, TFT_BLACK);
-        snprintf(b, sizeof(b), "Shoulder : %ld deg", lroundf(pos[AX_SHOULDER])); tft_put(6, b, TFT_WHITE, TFT_BLACK);
-        snprintf(b, sizeof(b), "Elbow L/R: %ld / %ld", lroundf(pos[AX_ELBOW]),
-                 lroundf(ELBOW_SUM - pos[AX_ELBOW]));                          tft_put(7, b, TFT_WHITE, TFT_BLACK);
+        snprintf(b, sizeof(b), "Shoulder L/R: %ld / %ld", lroundf(pos[AX_SHOULDER]),
+                 lroundf(SHOULDER_SUM - pos[AX_SHOULDER]));                    tft_put(6, b, TFT_WHITE, TFT_BLACK);
+        snprintf(b, sizeof(b), "Elbow    : %ld deg", lroundf(pos[AX_ELBOW]));  tft_put(7, b, TFT_WHITE, TFT_BLACK);
         snprintf(b, sizeof(b), "Wrist 1  : %ld deg", lroundf(pos[AX_WRIST1])); tft_put(8, b, TFT_WHITE, TFT_BLACK);
         snprintf(b, sizeof(b), "Wrist 2  : %ld deg", lroundf(pos[AX_WRIST2])); tft_put(9, b, TFT_WHITE, TFT_BLACK);
         snprintf(b, sizeof(b), "Gripper  : %ld deg", lroundf(pos[AX_GRIPPER])); tft_put(10, b, TFT_WHITE, TFT_BLACK);
@@ -1221,6 +1538,19 @@ static void pad_release_all(void)
     for (char k = 'A'; k <= 'Z'; ++k) pad_key(k, false);
 }
 
+/* Send a button press to the screen program as a QNX pulse. Returns -1 when it is not running. */
+static int uiCoid = -1;
+static int ui_send(int btn)
+{
+    if (uiCoid < 0) uiCoid = name_open(ARM_UI_NAME, 0);
+    if (uiCoid < 0) { printf("menu: screen program not reachable (%s)\n", strerror(errno)); return -1; }
+    if (MsgSendPulse(uiCoid, 15, ARM_PULSE_BUTTON, btn) == -1) {
+        printf("menu: button %d not delivered (%s)\n", btn, strerror(errno));
+        name_close(uiCoid); uiCoid = -1; return -1;
+    }
+    return 0;
+}
+
 static void pad_report(struct hidd_connection *c, struct hidd_report *h, void *data,
                        uint32_t len, uint32_t flags, void *user)
 {
@@ -1230,6 +1560,50 @@ static void pad_report(struct hidd_connection *c, struct hidd_report *h, void *d
 
     int lx = b[3] - 128, ly = b[4] - 128, rx = b[5] - 128, ry = b[6] - 128;
     int hat = b[2] & 0x0F;
+    uint8_t r0 = b[0] & ~padPrev0, r1 = b[1] & ~padPrev1;    /* buttons pressed just now */
+    padPrev0 = b[0];
+    padPrev1 = b[1];
+    Menu m = menu;
+    bool inMenu = (m == MENU_MAIN || m == MENU_AUTO);
+
+    padRaw[0] = b[0]; padRaw[1] = b[1]; padRaw[2] = b[2]; padRaw[3] = b[3]; padRaw[4] = b[4];
+    padRaw[5] = b[5]; padRaw[6] = b[6]; padRaw[7] = b[17]; padRaw[8] = b[18];
+
+    if (estopLatched) {                          /* e-stop: only START + BACK held for 2 s does anything */
+        static uint64_t comboSince;
+        if ((b[1] & 0x03) == 0x03) {
+            uint64_t now = now_ms();
+            if (!comboSince) comboSince = now;
+            else if (now - comboSince >= 2000) {
+                comboSince = 0;
+                if (estop_pin_high()) puts("E-STOP: release the button first");
+                else { estopLatched = 0; ev_post(EV_ESTOP_RESET); puts("E-STOP reset (the arm did not move)"); }
+            }
+        } else comboSince = 0;
+        pad_release_all();
+        return;
+    }
+
+    if (uiMode) {                                /* on-screen menu: forward the buttons, never move the arm */
+        static int lastDir = -1;
+        static uint64_t nextRep;
+        int dir = (hat == 0 || hat == 1 || hat == 7) ? BTN_UP : (hat == 3 || hat == 4 || hat == 5) ? BTN_DOWN
+                : hat == 2 ? BTN_RIGHT : hat == 6 ? BTN_LEFT : -1;
+        uint64_t now = now_ms();
+        int rc = 0;
+        if (dir != lastDir) { if (dir > 0) rc |= ui_send(dir); lastDir = dir; nextRep = now + 400; }
+        else if (dir > 0 && now >= nextRep) { rc |= ui_send(dir); nextRep = now + 150; }   /* held: repeat */
+        if (r0 & 0x02) rc |= ui_send(BTN_A);
+        if (r0 & 0x04) rc |= ui_send(BTN_B);
+        if (r0 & 0x01) rc |= ui_send(BTN_X);
+        if (r0 & 0x08) rc |= ui_send(BTN_Y);
+        if (r0 & 0x10) rc |= ui_send(BTN_LB);
+        if (r0 & 0x20) rc |= ui_send(BTN_RB);
+        if (r1 & 0x01) rc |= ui_send(BTN_BACK);
+        if (r1 & 0x02) { pad_emit(' '); rc |= ui_send(BTN_START); }   /* START always stops the arm */
+        if (rc) { uiMode = 0; puts("menu mode off (screen program not reachable)"); }
+        return;
+    }
 
     pthread_mutex_lock(&g_lock);                 /* stick/trigger deflection sets the speed */
     if (mode != MODE_AUTO) {
@@ -1255,17 +1629,16 @@ static void pad_report(struct hidd_connection *c, struct hidd_report *h, void *d
     pad_key('X', b[18] > (padHeld['X' - 'A'] ? 60 : 110));   /* RT opens the gripper */
     pad_key('V', b[17] > (padHeld['V' - 'A'] ? 60 : 110));   /* LT closes it */
 
-    uint8_t r0 = b[0] & ~padPrev0, r1 = b[1] & ~padPrev1;    /* buttons pressed just now */
-    padPrev0 = b[0];
-    padPrev1 = b[1];
-    Menu m = menu;
-    bool inMenu = (m == MENU_MAIN || m == MENU_AUTO);
     if ((r0 & 0x02) && inMenu)  pad_emit('1');               /* bottom: Manual / Learn */
     if ((r0 & 0x04) && inMenu)  pad_emit('2');               /* right: Auto / Execute */
     if ((r0 & 0x08) && !inMenu) pad_emit('H');               /* top: straight pose */
     if ((r0 & 0x10) && !inMenu) pad_emit('-');               /* LB: slower */
     if ((r0 & 0x20) && !inMenu) pad_emit('+');               /* RB: faster */
-    if (r1 & 0x01) pad_emit(m == MENU_NONE ? 'M' : 'B');     /* Back */
+    if (r1 & 0x01) {                                         /* Back */
+        if (m != MENU_NONE) pad_emit('B');
+        else if (ui_send(BTN_BACK) == 0) { pad_release_all(); uiMode = 1; puts("menu mode on"); }   /* open the on-screen menu */
+        else pad_emit('M');                                  /* no screen program: Back = Manual, as before */
+    }
     if (r1 & 0x02) pad_emit(' ');                            /* Start: stop */
 
     bool any = false;
@@ -1274,6 +1647,72 @@ static void pad_report(struct hidd_connection *c, struct hidd_report *h, void *d
         uint64_t now = now_ms();
         if (now - padBeat >= 100) { pad_emit('.'); padBeat = now; }
     }
+}
+
+/* Command task: the screen program sends commands with MsgSend; they reuse the normal command bytes. */
+static void *ctl_thread(void *arg)
+{
+    (void)arg;
+    name_attach_t *att = name_attach(NULL, ARM_CTL_NAME, 0);
+    if (!att) { perror("name_attach " ARM_CTL_NAME); return NULL; }
+    while (running) {
+        union { struct _pulse pulse; uint16_t type; arm_ctl_msg_t msg; } u;
+        int rcvid = MsgReceive(att->chid, &u, sizeof(u), NULL);
+        if (rcvid == -1) continue;
+        if (rcvid == 0) {                                    /* pulse from the kernel */
+            if (u.pulse.code == _PULSE_CODE_DISCONNECT) ConnectDetach(u.pulse.scoid);
+            continue;
+        }
+        if (u.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); continue; }   /* name_open() */
+        if (u.type != ARM_CTL_MSG) { MsgError(rcvid, ENOSYS); continue; }
+        int rc = EOK;
+        ctlMsgs++;
+        if (estopLatched && (u.msg.cmd == CTL_SET_MODE || u.msg.cmd == CTL_SET_SPEED || u.msg.cmd == CTL_HOME)) rc = EBUSY;
+        else switch (u.msg.cmd) {
+        case CTL_UI_EXIT:   if (uiMode) puts("menu mode off (screen)"); uiMode = 0; break;
+        case CTL_SET_MODE:  pad_emit(u.msg.arg == 1 ? 'L' : u.msg.arg == 2 ? 'R' : 'M'); break;
+        case CTL_STOP:      pad_emit(' '); break;
+        case CTL_SET_SPEED:
+            if (u.msg.arg >= 1 && u.msg.arg <= SPEED_LEVEL_MAX) pad_emit(u.msg.arg == 10 ? '0' : (char)('0' + u.msg.arg));
+            else rc = EINVAL;
+            break;
+        case CTL_HOME:      pad_emit('H'); break;
+        case CTL_SET_PARAM:
+            pthread_mutex_lock(&g_lock);
+            rc = cfg_set(u.msg.arg, u.msg.sub, u.msg.val);
+            pthread_mutex_unlock(&g_lock);
+            break;
+        case CTL_SAVE_CFG: {
+            pthread_mutex_lock(&g_lock);
+            Cfg c = cfg;
+            pthread_mutex_unlock(&g_lock);
+            rc = cfg_save(&c);                           /* file I/O outside g_lock */
+            if (rc == EOK) {
+                pthread_mutex_lock(&g_lock);
+                cfgSaved = c;
+                pthread_mutex_unlock(&g_lock);
+                ev_post(EV_SAVED);
+                printf("Settings saved to %s\n", configFile);
+            }
+            break;
+        }
+        case CTL_RESET_MOTOR:
+            pthread_mutex_lock(&g_lock);
+            rc = cfg_reset(u.msg.sub);
+            pthread_mutex_unlock(&g_lock);
+            break;
+        case CTL_BASE_ZERO:
+            pthread_mutex_lock(&g_lock);
+            baseSteps = 0;
+            pthread_mutex_unlock(&g_lock);
+            puts("Base zero set");
+            break;
+        case CTL_ESTOP_TEST: estop_trigger(2); break;
+        default:            rc = ENOSYS;
+        }
+        MsgReply(rcvid, rc, NULL, 0);
+    }
+    return NULL;
 }
 
 static void pad_insert(struct hidd_connection *c, hidd_device_instance_t *d)
@@ -1297,6 +1736,7 @@ static void pad_insert(struct hidd_connection *c, hidd_device_instance_t *d)
         hidd_report_len(r, &len);
         if (len >= 19 && hidd_report_attach(c, d, r, 0, 0, &rep) == 0) attached++;
     }
+    if (attached) { padCount++; padVid = d->device_ident.vendor_id; padPid = d->device_ident.product_id; }
     if (attached)
         puts("Gamepad connected: left stick = base/shoulder, right stick = elbow/wrist 2, "
              "D-pad = wrist 1, triggers = gripper, LB/RB = speed, Back = menu, Start = stop");
@@ -1309,6 +1749,7 @@ static void pad_remove(struct hidd_connection *c, hidd_device_instance_t *d)
     (void)c;
     if (!pad_supported(d->device_ident.vendor_id, d->device_ident.product_id)) return;
     pad_release_all();
+    if (padCount > 0) padCount--;
     puts("Gamepad disconnected");
 }
 
@@ -1332,26 +1773,28 @@ static int pad_start(void)
 int main(int argc, char **argv)
 {
     int in_fd = STDIN_FILENO, opt;
-    bool is_device = false, is_socket = false;
+    bool is_device = false, is_socket = false, bgMode = false;
     const char *dev = NULL;
     int udp_port = 0;
     struct termios saved;
-    pthread_t th_step, th_ctrl, th_tft, th_state;
+    pthread_t th_step, th_ctrl, th_tft, th_state, th_ctl, th_estop;
 
-    while ((opt = getopt(argc, argv, "d:u:f:g")) != -1) {
+    while ((opt = getopt(argc, argv, "d:u:f:gb")) != -1) {
         switch (opt) {
         case 'd': dev = optarg; break;
         case 'u': udp_port = atoi(optarg); break;
         case 'f': recordFile = optarg; break;
         case 'g': usePad = true; break;
+        case 'b': bgMode = true; break;
         default:
-            fprintf(stderr, "usage: %s [-d serial_dev | -u udp_port] [-g] [-f record_file]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-d serial_dev | -u udp_port] [-g] [-b] [-f record_file]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     for (int i = 0; i < AXIS_COUNT; ++i) axes[i].gain = 1.0f;
+    cfg_init();                                   /* settings from arm_config.txt (factory values if missing) */
     bool stateRestored = state_load();
 
     struct sigaction sa;
@@ -1369,6 +1812,7 @@ int main(int argc, char **argv)
         if (in_fd < 0) { perror(dev); return EXIT_FAILURE; }
         is_device = true;
     }
+    if (bgMode && !udp_port && !dev) in_fd = -1;      /* boot mode: no stdin; poll() skips fd -1 */
     memset(&saved, 0, sizeof(saved));
     tty_setup(in_fd, &saved, is_device);
     ttyKeys = isatty(in_fd) && !is_device;
@@ -1380,6 +1824,12 @@ int main(int argc, char **argv)
     }
     gpio_set_output(DIR_PIN);
     gpio_set_output(STEP_PIN);
+    {   /* e-stop input: GPIO22 as input with the internal pull-down (BCM2711 pull register 0xE8, 2 bits per pin) */
+        volatile uint32_t *fs = gpio + ESTOP_PIN / 10;
+        *fs &= ~(7u << ((ESTOP_PIN % 10) * 3));
+        uint32_t sh = (ESTOP_PIN % 16) * 2;
+        gpio[0xE8 / 4] = (gpio[0xE8 / 4] & ~(3u << sh)) | (2u << sh);
+    }
     gpio_write(DIR_PIN, 0);
     gpio_write(STEP_PIN, 0);
 
@@ -1421,6 +1871,9 @@ int main(int argc, char **argv)
     if (ttyKeys) printMenu(MENU_MAIN);
     lastRxMs = now_ms();
     start_thread(&th_step, stepper_thread, PRIO_STEPPER, "stepper");
+    shm_init();                                   /* live state for the screen program */
+    start_thread(&th_ctl, ctl_thread, PRIO_CTL, "command");
+    start_thread(&th_estop, estop_thread, PRIO_ESTOP, "e-stop");
     start_thread(&th_ctrl, control_thread, PRIO_CONTROL, "control");
     pthread_create(&th_state, NULL, persist_thread, NULL);
     if (tftReady && pthread_create(&th_tft, NULL, display_thread, NULL) != 0) {
@@ -1438,6 +1891,8 @@ int main(int argc, char **argv)
         unsigned char buf[64];
         int rfd = in_fd;
         bool fromPad = false;
+
+        if (in_fd < 0 && padPipe[0] < 0) { usleep(200000); continue; }   /* boot mode without a pad */
 
         if (padPipe[0] >= 0) {
             struct pollfd pf[2] = { { in_fd, POLLIN, 0 }, { padPipe[0], POLLIN, 0 } };

@@ -1,0 +1,269 @@
+/*
+ * On-screen UI for the 7" HDMI display (see ui.h). Layout follows the web preview:
+ * top bar 52 px, page tabs 34 px, page area, hint bar 36 px.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include "ui.h"
+#include "gfx_font.h"
+
+/* ---------------- palette (same tokens as the preview) ---------------- */
+#define C_INK    GFX_RGB(0x0c, 0x0b, 0x0a)
+#define C_PANEL  GFX_RGB(0x16, 0x14, 0x12)
+#define C_PANEL2 GFX_RGB(0x1e, 0x1b, 0x18)
+#define C_TABS   GFX_RGB(0x10, 0x0e, 0x0d)
+#define C_RULE   GFX_RGB(0x2e, 0x2a, 0x26)
+#define C_GRID   GFX_RGB(0x21, 0x1e, 0x1b)
+#define C_MUTE   GFX_RGB(0x8d, 0x85, 0x7c)
+#define C_PAPER  GFX_RGB(0xf4, 0xef, 0xe8)
+#define C_ORANGE GFX_RGB(0xff, 0x7a, 0x1a)
+#define C_ODIM   GFX_RGB(0x5a, 0x2c, 0x0e)
+#define C_DARKTX GFX_RGB(0x12, 0x08, 0x00)
+#define C_OK     GFX_RGB(0x57, 0xd6, 0x8d)
+#define C_WARN   GFX_RGB(0xf2, 0xd1, 0x4b)
+#define C_STOP   GFX_RGB(0xff, 0x3b, 0x30)
+
+#define DEG "\xC2\xB0"
+
+/* ---------------- fonts ---------------- */
+static gfx_font_t *f_brand, *f_chip, *f_tab, *f_label, *f_jname, *f_val, *f_mono, *f_small, *f_body;
+
+int ui_init(const char *dir)
+{
+    char ox[256], pm[256], ps[256];
+    snprintf(ox, sizeof(ox), "%s/Oxanium.ttf", dir);
+    snprintf(pm, sizeof(pm), "%s/IBMPlexMono-SemiBold.ttf", dir);
+    snprintf(ps, sizeof(ps), "%s/IBMPlexSansCondensed-Medium.ttf", dir);
+    f_brand = gfx_font_open(ox, 24, 800);  gfx_font_tracking(f_brand, 2);
+    f_chip  = gfx_font_open(ox, 18, 700);  gfx_font_tracking(f_chip, 3);
+    f_tab   = gfx_font_open(ox, 15, 600);  gfx_font_tracking(f_tab, 2);
+    f_label = gfx_font_open(ox, 13, 600);  gfx_font_tracking(f_label, 3);
+    f_jname = gfx_font_open(ox, 19, 700);  gfx_font_tracking(f_jname, 2);
+    f_val   = gfx_font_open(pm, 32, 0);
+    f_mono  = gfx_font_open(pm, 15, 0);
+    f_small = gfx_font_open(pm, 12, 0);
+    f_body  = gfx_font_open(ps, 16, 0);
+    return (f_brand && f_val && f_body) ? 0 : -1;
+}
+
+/* text helpers: use the TrueType font when loaded, else the 5x7 bitmap font */
+static int text(gfx_t *g, gfx_font_t *f, int x, int y, const char *s, uint32_t c)
+{
+    if (f) return gfx_font_text(g, f, x, y, s, c);
+    return gfx_text(g, x, y, s, 2, c);
+}
+static int text_w(gfx_font_t *f, const char *s) { return f ? gfx_font_width(f, s) : gfx_text_w(s, 2); }
+static int text_h(gfx_font_t *f) { return f ? gfx_font_height(f) : 16; }
+static void text_r(gfx_t *g, gfx_font_t *f, int right, int y, const char *s, uint32_t c) { text(g, f, right - text_w(f, s), y, s, c); }
+
+static void box(gfx_t *g, int x, int y, int w, int h, uint32_t fill, uint32_t line)
+{
+    gfx_fill(g, x, y, w, h, fill);
+    gfx_frame(g, x, y, w, h, 1, line);
+}
+
+/* small "glyph" key cap used in the hint bar, e.g. [BACK] */
+static int keycap(gfx_t *g, int x, int y, const char *s)
+{
+    int w = text_w(f_small, s) + 12;
+    gfx_frame(g, x, y, w, 20, 1, C_PAPER);
+    text(g, f_small, x + 6, y + 2, s, C_PAPER);
+    return x + w;
+}
+
+static int pill(gfx_t *g, int x, int y, const char *s, uint32_t led)
+{
+    int w = text_w(f_small, s) + 26;
+    gfx_frame(g, x, y, w, 24, 1, C_RULE);
+    gfx_disc(g, x + 10, y + 12, 4, led);
+    text(g, f_small, x + 18, y + 4, s, C_PAPER);
+    return x + w + 8;
+}
+
+/* ---------------- frame: top bar, tabs, hint bar ---------------- */
+static const char *MODE_NAME[] = { "MANUAL", "LEARN", "AUTO" };
+
+static void top_bar(gfx_t *g, const ui_state_t *s)
+{
+    char b[48];
+    gfx_fill(g, 0, 0, UI_W, 52, C_INK);
+    gfx_fill(g, 0, 51, UI_W, 1, C_RULE);
+    gfx_fill(g, 18, 19, 14, 14, C_ORANGE);
+    int x = text(g, f_brand, 42, 12, "QNX ARM", C_PAPER) + 22;
+
+    /* mode chip */
+    const char *m = s->estop ? "E-STOP" : MODE_NAME[s->mode];
+    int cw = 150, cx = x;
+    if (s->estop) gfx_fill(g, cx, 9, cw, 34, C_STOP);
+    else if (s->mode == UI_LEARN) gfx_fill(g, cx, 9, cw, 34, C_ORANGE);
+    else gfx_frame(g, cx, 9, cw, 34, 2, s->mode == UI_AUTO ? C_ORANGE : C_PAPER);
+    uint32_t tc = s->estop ? C_PAPER : s->mode == UI_LEARN ? C_DARKTX : s->mode == UI_AUTO ? C_ORANGE : C_PAPER;
+    int tw = text_w(f_chip, m);
+    gfx_disc(g, cx + (cw - tw) / 2 - 10, 26, 4, tc);
+    text(g, f_chip, cx + (cw - tw) / 2 + 2, 15, m, tc);
+    x = cx + cw + 22;
+
+    /* speed */
+    x = text(g, f_small, x, 18, "SPEED", C_MUTE) + 8;
+    for (int i = 0; i < 10; ++i) gfx_fill(g, x + i * 12, 18, 9, 17, i < s->speed ? C_ORANGE : C_RULE);
+    snprintf(b, sizeof(b), "%d/10", s->speed);
+    text(g, f_mono, x + 128, 16, b, C_PAPER);
+
+    /* status pills, right aligned */
+    unsigned h = s->uptime_s / 3600, mi = (s->uptime_s / 60) % 60, se = s->uptime_s % 60;
+    char up[24];
+    snprintf(up, sizeof(up), "UP %02u:%02u:%02u", h, mi, se);
+    int wpad = text_w(f_small, "PAD") + 34, wpca = text_w(f_small, "PCA9685") + 34;
+    int west = text_w(f_small, s->estop ? "E-STOP ON" : "E-STOP ARMED") + 34, wup = text_w(f_small, up) + 26;
+    int px = UI_W - 16 - (wpad + wpca + west + wup);
+    px = pill(g, px, 14, "PAD", s->pad_ok ? C_OK : C_STOP);
+    px = pill(g, px, 14, "PCA9685", s->pca_ok ? C_OK : C_STOP);
+    px = pill(g, px, 14, s->estop ? "E-STOP ON" : "E-STOP ARMED", s->estop ? C_STOP : C_OK);
+    gfx_frame(g, px, 14, wup - 8, 24, 1, C_RULE);
+    text(g, f_small, px + 9, 18, up, C_MUTE);
+}
+
+static void tabs(gfx_t *g, int active)
+{
+    static const char *T[] = { "DASHBOARD", "MODE", "SETTINGS", "CONTROLLER", "SAFETY", "SYSTEM" };
+    gfx_fill(g, 0, 52, UI_W, 34, C_TABS);
+    gfx_fill(g, 0, 85, UI_W, 1, C_RULE);
+    int x = 18;
+    for (int i = 0; i < 6; ++i) {
+        int w = text_w(f_tab, T[i]) + 28;
+        text(g, f_tab, x + 14, 52 + (34 - text_h(f_tab)) / 2, T[i], i == active ? C_PAPER : C_MUTE);
+        if (i == active) gfx_fill(g, x, 82, w, 3, C_ORANGE);
+        x += w;
+    }
+    int w = keycap(g, 0, -100, "BACK");     /* measure only (drawn off screen) */
+    keycap(g, UI_W - 18 - w - text_w(f_small, " all pages"), 59, "BACK");
+    text(g, f_small, UI_W - 18 - text_w(f_small, " all pages"), 62, " all pages", C_MUTE);
+}
+
+static void hint_bar(gfx_t *g, const ui_state_t *s)
+{
+    int y = 564;
+    gfx_fill(g, 0, y, UI_W, 36, C_INK);
+    gfx_fill(g, 0, y, UI_W, 1, C_RULE);
+    int x = 16;
+    if (s->estop) {
+        x = keycap(g, x, y + 8, "START") + 4; x = keycap(g, x, y + 8, "BACK") + 8;
+        text(g, f_body, x, y + 8, "hold 2 s to reset", C_MUTE);
+        return;
+    }
+    x = keycap(g, x, y + 8, "BACK") + 8;  x = text(g, f_body, x, y + 8, "Menu", C_MUTE) + 22;
+    x = keycap(g, x, y + 8, "START") + 8; x = text(g, f_body, x, y + 8, "Stop", C_MUTE) + 22;
+    x = keycap(g, x, y + 8, "LB") + 4;    x = keycap(g, x, y + 8, "RB") + 8;
+    x = text(g, f_body, x, y + 8, "Speed", C_MUTE) + 22;
+    x = keycap(g, x, y + 8, "Y") + 8;     text(g, f_body, x, y + 8, "Straight pose", C_MUTE);
+}
+
+/* ---------------- dashboard pieces ---------------- */
+static int deg_x(float v, int x, int w) { if (v < 0) v = 0; if (v > 180) v = 180; return x + (int)lroundf(v / 180.0f * (float)w); }
+
+static void joint_bar(gfx_t *g, const ui_state_t *s, int j, int x, int y, int w)
+{
+    gfx_fill(g, x, y + 12, w, 4, C_RULE);                                         /* rail */
+    int a = deg_x(s->lo[j], x, w), b = deg_x(s->hi[j], x, w);
+    gfx_fill(g, a, y + 9, b - a, 10, C_ODIM);                                     /* allowed range */
+    gfx_fill(g, deg_x(s->fac_lo[j], x, w), y + 4, 1, 20, C_MUTE);                 /* factory limits */
+    gfx_fill(g, deg_x(s->fac_hi[j], x, w), y + 4, 1, 20, C_MUTE);
+    int hx = deg_x(s->home[j], x, w);
+    gfx_disc(g, hx, y + 14, 5, C_INK); gfx_ring(g, hx, y + 14, 5, 2, C_PAPER);   /* home */
+    if (j == UI_GRIPPER) {                                                        /* grip stop: dashed line */
+        int gx = deg_x(s->grip_stop, x, w);
+        for (int d = 0; d < 28; d += 6) gfx_fill(g, gx, y + d, 2, 3, C_PAPER);
+    }
+    int cx = deg_x(s->pos[j], x, w);
+    gfx_fill(g, cx - 1, y + 1, 3, 26, C_ORANGE);                                  /* now */
+}
+
+static void arm_view(gfx_t *g, const ui_state_t *s, int x0, int y0, int w, int h)
+{
+    for (int gx = x0; gx < x0 + w; gx += 24) gfx_fill(g, gx, y0, 1, h - 30, C_GRID);
+    for (int gy = y0 + h - 30; gy > y0; gy -= 24) gfx_fill(g, x0, gy, w, 1, C_GRID);
+    gfx_fill(g, x0, y0 + h - 30, w, 2, GFX_RGB(0x4a, 0x44, 0x3e));
+    int bx = x0 + 120, by = y0 + h - 30;
+    gfx_fill(g, bx - 38, by - 18, 76, 18, GFX_RGB(0x2a, 0x26, 0x22));
+    gfx_fill(g, bx - 16, by - 34, 32, 16, GFX_RGB(0x3a, 0x35, 0x2f));
+
+    const float r = (float)M_PI / 180.0f, L1 = 92, L2 = 78, L3 = 34;
+    float t1 = s->pos[UI_SHOULDER] * r;
+    float t2 = t1 - s->pos[UI_ELBOW] * r;
+    float t3 = t2 - (s->pos[UI_WRIST1] - 90.0f) * r;
+    int p0x = bx, p0y = by - 34;
+    int p1x = p0x + (int)(L1 * cosf(t1)), p1y = p0y - (int)(L1 * sinf(t1));
+    int p2x = p1x + (int)(L2 * cosf(t2)), p2y = p1y - (int)(L2 * sinf(t2));
+    int p3x = p2x + (int)(L3 * cosf(t3)), p3y = p2y - (int)(L3 * sinf(t3));
+    uint32_t armc = s->estop ? C_STOP : C_ORANGE;
+    gfx_line(g, p0x, p0y, p1x, p1y, 10, armc);
+    gfx_line(g, p1x, p1y, p2x, p2y, 8, armc);
+    gfx_line(g, p2x, p2y, p3x, p3y, 6, armc);
+    /* gripper jaws, spread follows the gripper angle */
+    float open = (s->pos[UI_GRIPPER] - 10.0f) / 110.0f * 16.0f + 3.0f;
+    float nx = -sinf(t3), ny = -cosf(t3), dx = cosf(t3), dy = -sinf(t3);
+    for (int k = -1; k <= 1; k += 2) {
+        int ax = p3x + (int)(nx * open * k), ay = p3y + (int)(ny * open * k);
+        gfx_line(g, p3x + (int)(nx * 4 * k), p3y + (int)(ny * 4 * k), ax, ay, 3, C_PAPER);
+        gfx_line(g, ax, ay, ax + (int)(dx * 16), ay + (int)(dy * 16), 3, C_PAPER);
+    }
+    int px[4] = { p0x, p1x, p2x, p3x }, py[4] = { p0y, p1y, p2y, p3y };
+    for (int i = 0; i < 4; ++i) { gfx_disc(g, px[i], py[i], 7, C_INK); gfx_ring(g, px[i], py[i], 7, 2, C_PAPER); }
+}
+
+static const char *JNAME[UI_JOINTS] = { "SHOULDER", "ELBOW", "WRIST 1", "WRIST 2", "GRIPPER" };
+static const char *JCH[UI_JOINTS] = { "ch 2", NULL, "ch 3", "ch 4", "ch 5" };
+
+void ui_draw_dashboard(gfx_t *g, const ui_state_t *s)
+{
+    char b[96];
+    gfx_fill(g, 0, 0, UI_W, UI_H, C_INK);
+    top_bar(g, s);
+    tabs(g, 0);
+
+    /* left column: arm view + base */
+    box(g, 14, 100, 404, 300, C_PANEL, C_RULE);
+    text(g, f_label, 28, 110, "ARM \xC2\xB7 SIDE VIEW", C_MUTE);
+    if (s->mode == UI_AUTO) { snprintf(b, sizeof(b), "playing %d / %d", s->play_index, s->rec_samples); text_r(g, f_small, 404, 111, b, C_MUTE); }
+    if (s->mode == UI_LEARN) { snprintf(b, sizeof(b), "recording %d", s->rec_samples); text_r(g, f_small, 404, 111, b, C_ORANGE); }
+    arm_view(g, s, 24, 132, 384, 262);
+
+    box(g, 14, 414, 404, 136, C_PANEL, C_RULE);
+    text(g, f_label, 28, 424, "BASE \xC2\xB7 STEPPER", C_MUTE);
+    snprintf(b, sizeof(b), "%ld", s->base_steps);
+    int x = text(g, f_val, 28, 448, b, C_PAPER);
+    text(g, f_mono, x + 8, 462, "steps", C_MUTE);
+    text(g, f_small, 28, 496, "A4988 \xC2\xB7 open loop, no feedback", C_MUTE);
+    if (s->base_limits_on) snprintf(b, sizeof(b), "soft limits %ld ... %ld", s->base_lo, s->base_hi);
+    else snprintf(b, sizeof(b), "soft limits not set");
+    text(g, f_small, 28, 516, b, s->base_limits_on ? C_PAPER : C_WARN);
+
+    /* right column: mode line + joints */
+    int rx = 432, rw = UI_W - 14 - rx;
+    uint32_t mfill = s->mode == UI_LEARN ? C_ORANGE : C_PANEL2, mtext = s->mode == UI_LEARN ? C_DARKTX : C_PAPER;
+    gfx_fill(g, rx, 100, rw, 40, mfill);
+    gfx_frame(g, rx, 100, rw, 40, 1, s->mode == UI_AUTO ? C_ORANGE : s->mode == UI_LEARN ? C_ORANGE : C_RULE);
+    if (s->mode == UI_LEARN) snprintf(b, sizeof(b), "REC  %d samples \xC2\xB7 open Mode and choose Manual to finish", s->rec_samples);
+    else if (s->mode == UI_AUTO) snprintf(b, sizeof(b), "AUTO  replaying the saved path \xC2\xB7 START stops it");
+    else snprintf(b, sizeof(b), "MANUAL  move the arm with the sticks");
+    if (!s->data_ok) {                       /* no live data: say so instead of the mode hint */
+        gfx_fill(g, rx, 100, rw, 40, C_WARN);
+        mtext = C_DARKTX;
+        snprintf(b, sizeof(b), "NO LIVE DATA \xC2\xB7 arm program not running \xC2\xB7 last saved values");
+    }
+    text(g, f_body, rx + 14, 100 + (40 - text_h(f_body)) / 2, b, mtext);
+
+    int y = 152;
+    for (int j = 0; j < UI_JOINTS; ++j, y += 78) {
+        box(g, rx, y, rw, 70, C_PANEL, C_RULE);
+        text(g, f_jname, rx + 14, y + 12, JNAME[j], C_PAPER);
+        if (j == UI_ELBOW) snprintf(b, sizeof(b), "L %.0f / R %.0f", s->pos[j], 120.0f - s->pos[j]);
+        else snprintf(b, sizeof(b), "%s", JCH[j]);
+        text(g, f_small, rx + 14, y + 42, b, C_MUTE);
+        snprintf(b, sizeof(b), "%.1f" DEG, s->pos[j]);
+        text_r(g, f_val, rx + 290, y + 14, b, C_PAPER);
+        joint_bar(g, s, j, rx + 310, y + 22, rw - 310 - 18);
+    }
+    hint_bar(g, s);
+}

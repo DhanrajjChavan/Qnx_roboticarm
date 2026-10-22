@@ -20,8 +20,12 @@ LD = $(CC)
 
 #INCLUDES += -I/path/to/my/lib/include
 #INCLUDES += -I../mylib/public
+# FreeType headers (2.13.2, matches libfreetype.so.6 on the Pi) for the HDMI UI text
+INCLUDES += -Ithird_party/freetype/include
 
 LIBS += -lm -lsocket -lhiddi
+# QNX Screen for the HDMI UI; FreeType copied from the Pi (its own dependencies resolve on the Pi at run time)
+LIBS += -lscreen -Lthird_party/lib-aarch64le -l:libfreetype.so.6 -Wl,--allow-shlib-undefined
 #LIBS += -L/path/to/my/lib/$(PLATFORM)/usr/lib -lmylib
 #LIBS += -L../mylib/$(OUTPUT_DIR) -lmylib
 
