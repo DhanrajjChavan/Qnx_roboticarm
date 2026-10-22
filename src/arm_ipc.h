@@ -39,7 +39,8 @@ enum { P_LO = 1, P_HI, P_HOME, P_SPEED,                           /* joints */
        P_BASE_ON, P_BASE_LO, P_BASE_HI, P_BASE_SPEED, P_STEPS_DEG }; /* base */
 
 /* events servotest reports to the screen (shared memory event_code / event_seq) */
-enum { EV_NONE, EV_GRIP_STOP, EV_GRIP_TIMEOUT, EV_BASE_LIMIT, EV_ESTOP, EV_ESTOP_RESET, EV_SAVED, EV_NO_RECORDING };
+enum { EV_NONE, EV_GRIP_STOP, EV_GRIP_TIMEOUT, EV_BASE_LIMIT, EV_ESTOP, EV_ESTOP_RESET, EV_SAVED, EV_NO_RECORDING,
+       EV_ESTOP_SAFE };      /* e-stop: home pose reached */
 
 typedef struct {
     uint16_t type;          /* ARM_CTL_MSG */

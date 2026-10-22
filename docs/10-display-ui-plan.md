@@ -222,3 +222,11 @@ src/arm_shared.h (shared memory **v3**), src/arm_ipc.h (commands, settings ids, 
 - Screenshots without a display: `tools/uitest/drawtest` writes `shots/*.ppm` of every page and overlay on the Pi.
 - Tested 2026-10-23 with pulses from `tools/uitest/pulse`: e-stop test latched the stop; Settings change + Save wrote
   arm_config.txt (then put back to factory). Not yet tried with the real controller by the owner.
+
+## E-stop goes to the home pose (2026-10-23)
+- Owner asked: on an e-stop the arm goes to the home pose (X button pose). servotest: stage 1 stops at once, stage 2 moves
+  slowly (speed level 2, `ESTOP_MOVE_SCALE`) to the home pose, gripper untouched; a second press freezes the arm.
+  Shared memory v4 adds `estop_stage` (0 stopped, 1 moving, 2 home pose reached, 3 cancelled); event `EV_ESTOP_SAFE`.
+- Screen: the red panel says which stage it is in; toast "E-stop: arm is in the home pose"; Safety page text updated.
+- Tested from the screen while the arm already sat in the home pose (nothing moved), then cleared by restarting servotest.
+  **Not yet tested from another pose or with the real button.**

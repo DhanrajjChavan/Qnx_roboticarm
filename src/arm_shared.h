@@ -13,7 +13,7 @@
 
 #define ARM_SHM_NAME    "/arm_state"
 #define ARM_SHM_MAGIC   0x41524D53u     /* "ARMS" */
-#define ARM_SHM_VERSION 3
+#define ARM_SHM_VERSION 4
 #define ARM_SHM_AXES    5               /* shoulder, elbow, wrist 1, wrist 2, gripper */
 
 typedef struct {
@@ -24,6 +24,7 @@ typedef struct {
     int32_t  estop;                     /* 1 = e-stop latched */
     int32_t  estop_source;              /* 1 = button (GPIO22), 2 = test from the screen */
     int32_t  estop_pin;                 /* current level of the e-stop input */
+    int32_t  estop_stage;               /* 0 stopped, 1 moving to the home pose, 2 home pose reached, 3 move cancelled */
     int32_t  speed;                     /* 1..10 */
     float    pos[ARM_SHM_AXES];         /* commanded joint angles, degrees */
 

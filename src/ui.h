@@ -20,6 +20,7 @@ enum { UI_PAGE_DASH, UI_PAGE_MODE, UI_PAGE_SETTINGS, UI_PAGE_CONTROLLER, UI_PAGE
 typedef struct {
     int   mode;                 /* UI_MANUAL / UI_LEARN / UI_AUTO */
     int   estop, estop_source, estop_pin;
+    int   estop_stage;          /* 0 stopped, 1 moving to the home pose, 2 home pose reached, 3 move cancelled */
     int   speed;                /* 1..10 */
     float pos[UI_JOINTS];       /* joint angles, degrees */
     /* live settings and factory values */

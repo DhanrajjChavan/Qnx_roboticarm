@@ -216,7 +216,7 @@ static void hint_bar(gfx_t *g, const ui_state_t *s, const ui_nav_t *n)
     if (n->confirm_learn) { const char *h[] = { "A", "Start recording", "B", "Cancel" }; hints(g, h, 4); return; }
     if (n->menu_open) { const char *h[] = { "UP+DOWN", "Choose", "A", "Open", "B", "Close", "X", "Help" }; hints(g, h, 8); return; }
     switch (n->page) {
-    case UI_PAGE_DASH:     { const char *h[] = { "BACK", "Menu", "START", "Stop", "LB+RB", "Speed", "Y", "Straight pose" }; hints(g, h, 8); break; }
+    case UI_PAGE_DASH:     { const char *h[] = { "BACK", "Menu", "START", "Stop", "LB+RB", "Speed", "Y", "Straight", "X", "Home pose" }; hints(g, h, 10); break; }
     case UI_PAGE_MODE:     { const char *h[] = { "LEFT+RIGHT", "Choose", "A", "Start mode", "B", "Back", "X", "Help" }; hints(g, h, 8); break; }
     case UI_PAGE_SETTINGS: { const char *h[] = { "LB+RB", "Motor", "UP+DOWN", "Choose", "LEFT+RIGHT", "Change", "A", "Select", "B", "Back" }; hints(g, h, 10); break; }
     case UI_PAGE_SAFETY:   { const char *h[] = { "A", "Test the e-stop", "B", "Back", "X", "Help" }; hints(g, h, 6); break; }
@@ -642,7 +642,7 @@ static void page_controller(gfx_t *g, const ui_state_t *s)
 
     static const char *MAP[][2] = {
         { "Left stick", "base, shoulder" }, { "Right stick", "wrist 2, elbow" }, { "D-pad", "wrist 1" },
-        { "LT / RT", "gripper close / open" }, { "LB / RB", "speed - / +" }, { "Y", "straight pose" },
+        { "LT / RT", "gripper close / open" }, { "LB / RB", "speed - / +" }, { "Y / X", "straight / home pose" },
         { "BACK", "menu" }, { "START", "stop" } };
     int dx = 668, dw = UI_W - 14 - dx;
     box(g, dx, 124, dw, 64, C_PANEL, C_RULE);
@@ -664,7 +664,7 @@ static void page_safety(gfx_t *g, const ui_state_t *s)
     static const char *STEP[] = {
         "1  Button pressed: GPIO22 goes HIGH (header pin 15, to 3.3 V)",
         "2  The e-stop task (highest priority, 1 kHz) stops every motion",
-        "3  Safe-pose move: not active yet (pose not given)",
+        "3  Then it moves slowly (level 2) to the home pose; press again = freeze",
         "4  Stays stopped until START + BACK are held for 2 s" };
     text(g, f_label, 18, 100, "EMERGENCY STOP", C_MUTE);
     box(g, 14, 124, 640, 70, s->estop ? C_STOPD : C_PANEL2, s->estop ? C_STOP : C_RULE);
@@ -679,7 +679,7 @@ static void page_safety(gfx_t *g, const ui_state_t *s)
     int dx = 668, dw = UI_W - 14 - dx;
     box(g, dx, 124, dw, 110, C_ORANGE, C_ORANGE);
     text(g, f_jname, dx + 14, 134, "TEST THE E-STOP", C_DARKTX);
-    text_wrap(g, f_body, dx + 14, 166, dw - 28, "Press A. It works exactly like the button. The arm stops where it is.", C_DARKTX);
+    text_wrap(g, f_body, dx + 14, 166, dw - 28, "Press A. It works exactly like the button: the arm stops, then moves slowly to the home pose.", C_DARKTX);
     box(g, dx, 248, dw, 120, C_PANEL, C_RULE);
     text(g, f_label, dx + 14, 258, "STOP NOW", C_MUTE);
     text(g, f_jname, dx + 14, 282, "START button", C_PAPER);
@@ -760,7 +760,7 @@ static void overlay_help(gfx_t *g)
         { "BACK", "open or close the menu" }, { "D-pad", "move up, down, left, right" }, { "A", "select, confirm" },
         { "B", "back, cancel" }, { "LB / RB", "speed, or motor on Settings" }, { "START", "stop all motion" },
         { "Sticks", "move the arm (Dashboard)" }, { "LT / RT", "close / open the gripper" },
-        { "X", "this help (in the menu)" }, { "START+BACK", "hold 2 s: reset e-stop" } };
+        { "X", "home pose / help in menu" }, { "START+BACK", "hold 2 s: reset e-stop" } };
     gfx_dim(g, 0, 86, UI_W, 478, 50);
     box(g, 132, 106, 760, 440, C_INK, C_ORANGE);
     gfx_frame(g, 132, 106, 760, 440, 2, C_ORANGE);
@@ -786,14 +786,17 @@ static void overlay_estop(gfx_t *g, const ui_state_t *s)
     gfx_fill(g, 182, 150, 660, 270, GFX_RGB(0, 0, 0));
     gfx_fill(g, 188, 156, 648, 258, C_STOP);
     text(g, f_title, 214, 176, "EMERGENCY STOP", C_PAPER);
-    text_wrap(g, f_body, 214, 226, 600, s->estop_source == 1 ? "Stopped by the e-stop button. All motion stopped by the highest-priority task."
-                                                              : "Stopped by a test from the screen. All motion stopped by the highest-priority task.", C_PAPER);
+    text_wrap(g, f_body, 214, 226, 600, s->estop_stage == 1 ? "Stopped. Now moving slowly to the home pose. Press the e-stop again to freeze the arm here."
+                                                            : s->estop_stage == 2 ? "Stopped and moved to the home pose. The arm is holding there."
+                                                            : s->estop_stage == 3 ? "Home-pose move cancelled by a second press. The arm is frozen where it is."
+                                                            : "All motion stopped by the highest-priority task.", C_PAPER);
     gfx_fill(g, 214, 282, 596, 54, GFX_RGB(0x9e, 0x1f, 0x18));
     snprintf(b, sizeof(b), "pose at stop: sh %.0f  el %.0f  w1 %.0f  w2 %.0f  gr %.0f  base %ld",
              s->estop_pose[0], s->estop_pose[1], s->estop_pose[2], s->estop_pose[3], s->estop_pose[4], s->estop_base);
     text(g, f_small, 226, 300, b, C_PAPER);
     text_wrap(g, f_body, 214, 352, 600, s->estop_pin ? "The button is still pressed: release it first."
-                                                      : "Hold START + BACK for 2 seconds to reset. The reset does not move the arm.", C_PAPER);
+                                                      : s->estop_source == 1 ? "Button stop. Hold START + BACK for 2 seconds to reset (does not move the arm)."
+                                                                       : "Test stop. Hold START + BACK for 2 seconds to reset (does not move the arm).", C_PAPER);
 }
 
 static void overlay_toast(gfx_t *g, const ui_nav_t *n)

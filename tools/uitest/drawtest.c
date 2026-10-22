@@ -85,7 +85,7 @@ int main(void)
     s.trail_n = 120; s.rec_samples = 120;
     draw("learn", &g, &s, &n);
     s.mode = UI_AUTO; s.play_index = 60; draw("auto", &g, &s, &n);
-    s.mode = UI_MANUAL; s.estop = 1; s.estop_source = 2; memcpy(s.estop_pose, s.pos, sizeof(s.pos)); s.estop_base = 820;
+    s.mode = UI_MANUAL; s.estop = 1; s.estop_source = 2; s.estop_stage = 1; memcpy(s.estop_pose, s.pos, sizeof(s.pos)); s.estop_base = 820;
     draw("estop", &g, &s, &n);
     n.toast_frames = 10; snprintf(n.toast, sizeof(n.toast), "Settings saved"); s.estop = 0;
     draw("toast", &g, &s, &n);

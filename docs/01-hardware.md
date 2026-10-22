@@ -68,7 +68,8 @@ Shoulder 90°/s, Elbow 90°/s (both unchanged by the rename), Wrist 1 150°/s, W
   Put a 330 ohm - 1 kohm resistor in series. servotest sets GPIO22 as input with the internal **pull-down** at start,
   so pressed = HIGH.
 - The e-stop task (SCHED_FIFO 60, the highest) reads the pin every 1 ms, 20 ms debounce, then latches the stop
-  (details in 11-priority-roadmap.md item 2). It does NOT cut motor power.
+  (details in 11-priority-roadmap.md item 2), then moves the arm slowly to the home pose (second press = freeze).
+  It does NOT cut motor power.
 - A normally-open button cannot detect a broken wire: press it after wiring and check that the screen shows E-STOP.
 
 ## TFT display (optional, currently NOT working — stays white)

@@ -24,7 +24,7 @@
  *   UPPERCASE = key pressed (start moving), lowercase = key released (stop)
  *   O/P base left/right     W/S shoulder up/down    E/Q elbow up/down
  *   Z/C wrist 1 up/down     A/D wrist 2 cw/ccw      X/V gripper open/close
- *   1..9, 0 = speed level 1..10      H = straight pose
+ *   1..9, 0 = speed level 1..10      H = straight pose   G = home pose
  *   M / L / R = mode (uppercase only)
  *   space = stop movement (and leave AUTO)    ? = help + positions
  *   .     = heartbeat (keeps the link watchdog alive)
@@ -490,15 +490,26 @@ static void *persist_thread(void *arg)
 #define BACKOFF_DEFAULT      2.0f       /* deg opened again after reaching the grip stop */
 #define HOLD_S_DEFAULT       3.0f       /* max seconds of continuous closing */
 
+/* Home pose (owner, 2026-10-23, from a photo of the screen): the X button moves the arm here. It is separate from the
+ * straight pose (Y, uses home[]) and from the limits; it is clamped to the live limits when used. */
+static const float HOME_POSE_DEFAULT[AXIS_COUNT] = { 110, 10, 180, 95, 120 };
+#define HOME_POSE_BASE_DEFAULT 0L
+
 typedef struct {
     float lo[AXIS_COUNT], hi[AXIS_COUNT], home[AXIS_COUNT], dps[AXIS_COUNT];
     float gripStop, closeSpeed, backoff, holdS;
     int   baseOn;
     long  baseLo, baseHi;
     float baseSpeed, stepsDeg;
+    float park[AXIS_COUNT];     /* home pose angles */
+    long  parkBase;             /* home pose base steps */
 } Cfg;
 
 static Cfg cfg, cfgSaved, cfgFactory;
+static bool baseSeek = false;   /* base is driving itself to baseTarget (home pose) */
+static long baseTarget = 0;
+enum { ESM_STOPPED, ESM_MOVING, ESM_SAFE, ESM_ABORTED };   /* e-stop stage (see the Emergency stop section) */
+static volatile int estopMove = ESM_STOPPED;
 static const char *configFile = CONFIG_FILE;
 
 /* events for the screen, e-stop state, raw pad input and control timing (published in shared memory) */
@@ -523,6 +534,8 @@ static void cfg_factory(Cfg *c)
     c->backoff = BACKOFF_DEFAULT;    c->holdS = HOLD_S_DEFAULT;
     c->baseOn = 0; c->baseLo = -4000; c->baseHi = 4000;
     c->baseSpeed = BASE_MAX_SPS; c->stepsDeg = 0;
+    for (int i = 0; i < AXIS_COUNT; ++i) c->park[i] = HOME_POSE_DEFAULT[i];
+    c->parkBase = HOME_POSE_BASE_DEFAULT;
 }
 
 /* push the live settings into the axes (g_lock held, or before the threads start) */
@@ -601,10 +614,12 @@ static int cfg_reset(int j)
     const Cfg *F = &cfgFactory;
     if (j >= 0 && j < AXIS_COUNT) {
         cfg.lo[j] = F->lo[j]; cfg.hi[j] = F->hi[j]; cfg.home[j] = F->home[j]; cfg.dps[j] = F->dps[j];
+        cfg.park[j] = F->park[j];
         if (j == AX_GRIPPER) { cfg.gripStop = F->gripStop; cfg.closeSpeed = F->closeSpeed; cfg.backoff = F->backoff; cfg.holdS = F->holdS; }
     } else if (j == AXIS_COUNT) {
         cfg.baseOn = F->baseOn; cfg.baseLo = F->baseLo; cfg.baseHi = F->baseHi;
         cfg.baseSpeed = F->baseSpeed; cfg.stepsDeg = F->stepsDeg;
+        cfg.parkBase = F->parkBase;
     } else return EINVAL;
     cfg_apply();
     return EOK;
@@ -622,6 +637,7 @@ static int cfg_save(const Cfg *c)
         fprintf(f, "joint %d %.1f %.1f %.1f %.1f\n", i, c->lo[i], c->hi[i], c->home[i], c->dps[i]);
     fprintf(f, "gripper %.1f %.1f %.1f %.1f\n", c->gripStop, c->closeSpeed, c->backoff, c->holdS);
     fprintf(f, "base %d %ld %ld %.1f %.2f\n", c->baseOn, c->baseLo, c->baseHi, c->baseSpeed, c->stepsDeg);
+    fprintf(f, "homepose %.1f %.1f %.1f %.1f %.1f %ld\n", c->park[0], c->park[1], c->park[2], c->park[3], c->park[4], c->parkBase);
     if (fflush(f) != 0 || ferror(f)) { int e = errno ? errno : EIO; fclose(f); return e; }
     fsync(fileno(f));
     fclose(f);
@@ -647,6 +663,13 @@ static void cfg_load(void)
             c.gripStop = a; c.closeSpeed = b; c.backoff = h; c.holdS = d;
         } else if (sscanf(line, "base %d %ld %ld %f %f", &on, &l1, &l2, &a, &b) == 5) {
             c.baseOn = on; c.baseLo = l1; c.baseHi = l2; c.baseSpeed = a; c.stepsDeg = b;
+        } else {
+            float p[AXIS_COUNT];
+            long pb;
+            if (sscanf(line, "homepose %f %f %f %f %f %ld", &p[0], &p[1], &p[2], &p[3], &p[4], &pb) == 6) {
+                for (int i = 0; i < AXIS_COUNT; ++i) c.park[i] = p[i];
+                c.parkBase = pb;
+            }
         }
     }
     fclose(f);
@@ -658,7 +681,9 @@ static void cfg_load(void)
         if (c.hi[i] < c.lo[i] + 5) { c.lo[i] = F->lo[i]; c.hi[i] = F->hi[i]; }
         if (c.home[i] < c.lo[i] || c.home[i] > c.hi[i]) c.home[i] = fminf(fmaxf(F->home[i], c.lo[i]), c.hi[i]);
         if (c.dps[i] < 5 || c.dps[i] > F->dps[i]) c.dps[i] = F->dps[i];
+        if (c.park[i] < F->lo[i] || c.park[i] > F->hi[i]) c.park[i] = F->park[i];
     }
+    if (c.parkBase < -50000 || c.parkBase > 50000) c.parkBase = F->parkBase;
     if (c.gripStop < c.lo[AX_GRIPPER] || c.gripStop > c.hi[AX_GRIPPER] - 5)
         c.gripStop = fmaxf(c.lo[AX_GRIPPER], fminf(GRIP_STOP_DEFAULT, c.hi[AX_GRIPPER] - 5));
     if (c.closeSpeed < 5 || c.closeSpeed > c.dps[AX_GRIPPER]) c.closeSpeed = fminf(CLOSE_SPEED_DEFAULT, c.dps[AX_GRIPPER]);
@@ -817,6 +842,7 @@ static void cancelSeek(void)
 static void stopAll(void)
 {
     baseDir = 0;
+    baseSeek = false;
     for (int i = 0; i < AXIS_COUNT; ++i) { axes[i].dir = 0; axes[i].seeking = false; }
 }
 
@@ -837,9 +863,30 @@ static void goHome(void)
     }
 }
 
+/* X button: smooth move to the owner's home pose (joints + base, inside the live limits). The gripper is left as it is,
+ * like the straight pose, so a held object is never dropped. */
+static void goHomePose(void)
+{
+    stopAll();
+    for (int i = 0; i < AXIS_COUNT; ++i) {
+        if (i == AX_GRIPPER) continue;
+        float t = cfg.park[i];
+        if (t < axes[i].minAngle) t = axes[i].minAngle;
+        if (t > axes[i].maxAngle) t = axes[i].maxAngle;
+        axes[i].target = t;
+        axes[i].seeking = true;
+    }
+    baseTarget = cfg.parkBase;
+    if (cfg.baseOn) {
+        if (baseTarget < cfg.baseLo) baseTarget = cfg.baseLo;
+        if (baseTarget > cfg.baseHi) baseTarget = cfg.baseHi;
+    }
+    baseSeek = true;
+}
+
 typedef enum {
     ACT_NONE, ACT_HELP, ACT_SPEED, ACT_HOME, ACT_UNKNOWN,
-    ACT_MANUAL, ACT_LEARN, ACT_AUTO, ACT_NO_REC, ACT_MENU
+    ACT_MANUAL, ACT_LEARN, ACT_AUTO, ACT_NO_REC, ACT_MENU, ACT_HOMEPOSE
 } Action;
 
 static Action handleByte(char c)
@@ -928,6 +975,8 @@ static Action handleByte(char c)
 
     if (c == 'H') { goHome(); return ACT_HOME; }
     if (c == 'h') return ACT_NONE;
+    if (c == 'G') { goHomePose(); return ACT_HOMEPOSE; }
+    if (c == 'g') return ACT_NONE;
 
     bool pressed = isupper((unsigned char)c);
     char key = (char)toupper((unsigned char)c);
@@ -977,7 +1026,7 @@ static void printHelp(void)
     puts("O/P = Base left/right     W/S = Shoulder up/down");
     puts("E/Q = Elbow up/down       Z/C = Wrist 1 up/down");
     puts("A/D = Wrist 2 cw/ccw      X/V = Gripper open/close");
-    puts("1-9,0 = Speed level 1-10  H = Straight pose");
+    puts("1-9,0 = Speed level 1-10  H = Straight pose  G = Home pose");
     puts("Space = Stop (and leave Run)   ? = Help + positions");
 }
 
@@ -1129,6 +1178,7 @@ static void shm_publish(const float pos[], Mode m, int level, long steps, uint32
     shm->estop = estopLatched;
     shm->estop_source = estopSource;
     shm->estop_pin = gpio ? (int32_t)((gpio[0x34 / 4] >> 22) & 1u) : 0;
+    shm->estop_stage = estopMove;
     shm->event_code = evCode;
     shm->event_seq = evSeq;
     shm->ctl_exec_us = ctlExecUs;
@@ -1141,33 +1191,78 @@ static void shm_publish(const float pos[], Mode m, int level, long steps, uint32
     __atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE);        /* even: done */
 }
 
+/* Base speed while it drives itself to baseTarget (home pose), g_lock held. Returns `want` unchanged when not seeking;
+ * a stick command (want != 0) or arriving ends the seek; the soft limits stop it. */
+static float base_seek_want(float want, float scale)
+{
+    if (!baseSeek) return want;
+    float err = (float)(baseTarget - baseSteps), mag = fabsf(err);
+    if (want != 0 || (mag < 1.0f && baseSpeed == 0)) { baseSeek = false; return want; }
+    if (mag >= 1.0f) {
+        float v = sqrtf(2.0f * 0.8f * BASE_ACCEL_SPS2 * mag), vmax = cfg.baseSpeed * scale;   /* brake in time */
+        if (v > vmax) v = vmax;
+        want = err > 0 ? v : -v;
+    }
+    if (cfg.baseOn && ((want < 0 && baseSteps <= cfg.baseLo) || (want > 0 && baseSteps >= cfg.baseHi))) {
+        want = 0;
+        baseSeek = false;
+    }
+    return want;
+}
+
 /* ---------------- Emergency stop (GPIO22 button, highest-priority task) ----------------
  * Normally-open button between GPIO22 (header pin 15) and 3.3 V, internal pull-down: pressed = HIGH.
- * Latches: everything stops and stays stopped until START + BACK are held for 2 s (and the button is released).
- * The safe-pose move is not active yet (the owner will give the pose). */
+ * Latches: stage 1 stops everything at once; stage 2 (owner 2026-10-23) moves the arm slowly to the home pose (the X
+ * button pose, gripper unchanged) and holds it there. A second press during the move freezes the arm where it is.
+ * Stays latched until START + BACK are held for 2 s with the button released; the reset never moves the arm. */
 #define ESTOP_PIN            22
 #define ESTOP_DEBOUNCE_MS    20
 #define PRIO_ESTOP           60
+#define ESTOP_MOVE_SCALE     0.2f       /* safe move speed = speed level 2 of 10 */
 
 static int estop_pin_high(void) { return gpio ? (int)((gpio[0x34 / 4] >> ESTOP_PIN) & 1u) : 0; }
 
 static void estop_trigger(int source)
 {
-    int first = 0;
+    int first = 0, abort = 0;
     pthread_mutex_lock(&g_lock);
     if (!estopLatched) {
         first = 1;
         estopLatched = 1;
         estopSource = source;
         if (mode == MODE_LEARN) { finishRecording(); saveReq = true; }
-        stopAll();
         mode = MODE_MANUAL;
         baseSpeed = 0;
+        for (int i = 0; i < AXIS_COUNT; ++i) axes[i].vel = 0;   /* stage 1: stop now */
+        goHomePose();                                          /* stage 2 targets, run slowly by the control task */
+        estopMove = ESM_MOVING;
+        ev_post(EV_ESTOP);
+    } else if (estopMove == ESM_MOVING) {                      /* second press: freeze where it is */
+        abort = 1;
+        stopAll();
+        baseSpeed = 0;
+        for (int i = 0; i < AXIS_COUNT; ++i) axes[i].vel = 0;
+        estopMove = ESM_ABORTED;
         ev_post(EV_ESTOP);
     }
     pthread_mutex_unlock(&g_lock);
     uiMode = 0;
-    if (first) printf("E-STOP latched (%s). Hold START + BACK for 2 s to reset.\n", source == 1 ? "button" : "test from the screen");
+    if (first) printf("E-STOP latched (%s): moving slowly to the home pose. Hold START + BACK for 2 s to reset.\n",
+                      source == 1 ? "button" : "test from the screen");
+    if (abort) puts("E-STOP pressed again: home-pose move cancelled, arm frozen");
+}
+
+static void estop_reset(void)
+{
+    pthread_mutex_lock(&g_lock);
+    stopAll();
+    baseSpeed = 0;
+    for (int i = 0; i < AXIS_COUNT; ++i) axes[i].vel = 0;
+    estopMove = ESM_STOPPED;
+    estopLatched = 0;
+    pthread_mutex_unlock(&g_lock);
+    ev_post(EV_ESTOP_RESET);
+    puts("E-STOP reset (the arm did not move)");
 }
 
 static void *estop_thread(void *arg)
@@ -1180,7 +1275,7 @@ static void *estop_thread(void *arg)
         ts_add_ns(&next, 1000000L);                      /* 1 kHz poll */
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
         high = estop_pin_high() ? high + 1 : 0;
-        if (high == ESTOP_DEBOUNCE_MS && !estopLatched) estop_trigger(1);
+        if (high == ESTOP_DEBOUNCE_MS) estop_trigger(1);   /* once per press: first latches, second cancels the move */
     }
     return NULL;
 }
@@ -1231,7 +1326,20 @@ static void *control_thread(void *arg)
         pthread_mutex_lock(&g_lock);
         float scale = (float)speedLevel / SPEED_LEVEL_MAX;
 
-        if (estopLatched) {                              /* e-stop: nothing moves until it is reset */
+        if (estopLatched && estopMove == ESM_MOVING) {   /* e-stop stage 2: slow move to the home pose */
+            mode = MODE_MANUAL;
+            baseDir = 0;
+            for (int i = 0; i < AXIS_COUNT; ++i) { axes[i].dir = 0; axes[i].gain = 1.0f; }
+            rampBase(base_seek_want(0, ESTOP_MOVE_SCALE), dt);
+            bool busy = baseSeek || baseSpeed != 0;
+            for (int i = 0; i < AXIS_COUNT; ++i) {
+                moved[i] = updateAxis(&axes[i], dt, ESTOP_MOVE_SCALE);
+                pos[i] = axes[i].pos;
+                if (moved[i]) moving = true;
+                if (axes[i].seeking) busy = true;
+            }
+            if (!busy) { estopMove = ESM_SAFE; ev_post(EV_ESTOP_SAFE); }
+        } else if (estopLatched) {                       /* e-stop: frozen (stopped, safe pose reached, or cancelled) */
             stopAll();
             mode = MODE_MANUAL;
             baseSpeed = 0;
@@ -1248,7 +1356,7 @@ static void *control_thread(void *arg)
                 baseDir = 0;                             /* base soft limit */
                 ev_post(EV_BASE_LIMIT);
             }
-            rampBase(baseDir * cfg.baseSpeed * scale * baseGain, dt);
+            rampBase(base_seek_want(baseDir * cfg.baseSpeed * scale * baseGain, scale), dt);
             gripper_protect(scale);
             moving = baseSpeed != 0;
             for (int i = 0; i < AXIS_COUNT; ++i) {
@@ -1577,7 +1685,7 @@ static void pad_report(struct hidd_connection *c, struct hidd_report *h, void *d
             else if (now - comboSince >= 2000) {
                 comboSince = 0;
                 if (estop_pin_high()) puts("E-STOP: release the button first");
-                else { estopLatched = 0; ev_post(EV_ESTOP_RESET); puts("E-STOP reset (the arm did not move)"); }
+                else estop_reset();
             }
         } else comboSince = 0;
         pad_release_all();
@@ -1631,7 +1739,8 @@ static void pad_report(struct hidd_connection *c, struct hidd_report *h, void *d
 
     if ((r0 & 0x02) && inMenu)  pad_emit('1');               /* bottom: Manual / Learn */
     if ((r0 & 0x04) && inMenu)  pad_emit('2');               /* right: Auto / Execute */
-    if ((r0 & 0x08) && !inMenu) pad_emit('H');               /* top: straight pose */
+    if ((r0 & 0x08) && !inMenu) pad_emit('H');               /* top (Y): straight pose */
+    if ((r0 & 0x01) && !inMenu) pad_emit('G');               /* left (X): home pose */
     if ((r0 & 0x10) && !inMenu) pad_emit('-');               /* LB: slower */
     if ((r0 & 0x20) && !inMenu) pad_emit('+');               /* RB: faster */
     if (r1 & 0x01) {                                         /* Back */
@@ -1739,7 +1848,7 @@ static void pad_insert(struct hidd_connection *c, hidd_device_instance_t *d)
     if (attached) { padCount++; padVid = d->device_ident.vendor_id; padPid = d->device_ident.product_id; }
     if (attached)
         puts("Gamepad connected: left stick = base/shoulder, right stick = elbow/wrist 2, "
-             "D-pad = wrist 1, triggers = gripper, LB/RB = speed, Back = menu, Start = stop");
+             "D-pad = wrist 1, triggers = gripper, LB/RB = speed, Y = straight, X = home pose, Back = menu, Start = stop");
     else
         puts("Gamepad found but no input report could be attached");
 }
@@ -1933,6 +2042,7 @@ int main(int argc, char **argv)
             case ACT_HELP:    printHelp(); showPositions(); break;
             case ACT_SPEED:   printf("Speed level %d / %d\n", level, SPEED_LEVEL_MAX); break;
             case ACT_HOME:    puts("Moving to straight pose"); break;
+            case ACT_HOMEPOSE: puts("Moving to home pose"); break;
             case ACT_UNKNOWN: printf("Unknown command '%c'. Send ? for help.\n", c); break;
             case ACT_MENU:    printMenu(mn); break;
             case ACT_MANUAL:  puts(ttyKeys ? "MANUAL mode: move with keys.  B = back to menu" : "MANUAL mode"); break;

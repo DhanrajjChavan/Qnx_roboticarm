@@ -84,7 +84,7 @@ static int copy_shm(const arm_shared_t *a, arm_shared_t *out)
 static void copy_state(ui_state_t *s, const arm_shared_t *c)
 {
     s->mode = c->mode == 1 ? UI_LEARN : c->mode == 2 ? UI_AUTO : UI_MANUAL;
-    s->estop = c->estop; s->estop_source = c->estop_source; s->estop_pin = c->estop_pin;
+    s->estop = c->estop; s->estop_source = c->estop_source; s->estop_pin = c->estop_pin; s->estop_stage = c->estop_stage;
     s->speed = c->speed;
     for (int i = 0; i < 5; ++i) {
         s->pos[i] = c->pos[i];
@@ -293,9 +293,8 @@ static void on_event(ui_nav_t *n, ui_state_t *s, int code)
     case EV_GRIP_STOP:    toast(n, "Grip stop reached: gripper eased off"); break;
     case EV_GRIP_TIMEOUT: toast(n, "Gripper closed too long: stopped"); break;
     case EV_BASE_LIMIT:   toast(n, "Base soft limit reached"); break;
-    case EV_ESTOP:
-        memcpy(s->estop_pose, s->pos, sizeof(s->estop_pose));
-        s->estop_base = s->base_steps;
+    case EV_ESTOP_SAFE:   toast(n, "E-stop: arm is in the home pose"); break;
+    case EV_ESTOP:                                          /* the pose at the stop is captured in main() */
         n->menu_open = n->help = n->confirm_learn = 0;
         n->page = UI_PAGE_DASH;
         break;
@@ -375,7 +374,12 @@ int main(int argc, char **argv)
             if (a && copy_shm(a, &c)) {
                 if (c.heartbeat != lastBeat) { lastBeat = c.heartbeat; staleFrames = 0; } else staleFrames++;
                 if (staleFrames < 20) {
+                    int wasEstop = s.estop;
                     copy_state(&s, &c);
+                    if (s.estop && !wasEstop) {             /* just latched: remember where the arm stopped */
+                        memcpy(s.estop_pose, s.pos, sizeof(s.estop_pose));
+                        s.estop_base = s.base_steps;
+                    }
                     if (!evInit) { lastEv = c.event_seq; evInit = 1; }   /* ignore events from before we started */
                     if (c.event_seq != lastEv) { lastEv = c.event_seq; on_event(&n, &s, c.event_code); nextFrame = 0; }
                 }

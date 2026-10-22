@@ -27,7 +27,8 @@ b17 b18  LT / RT analog
 | D-pad up/down | wrist 1 |
 | LT / RT | gripper close / open (analog) |
 | LB / RB | speed − / + |
-| Top button | straight (home) pose |
+| Top button (Y) | straight pose (uses each joint's `home`; gripper unchanged) |
+| Left button (X) | **home pose** (added 2026-10-23): shoulder 110, elbow 10, wrist 1 180, wrist 2 95, base step 0; gripper unchanged. Stored as `homepose` in `arm_config.txt`, clamped to the live limits. In menu mode X = help instead |
 | Bottom / right button | menu choices 1 / 2 |
 | Back | menu / back (or `M` without a menu) |
 | Start | stop (also leaves Auto) |

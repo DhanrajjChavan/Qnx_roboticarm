@@ -1,4 +1,4 @@
-﻿# 11 — Priority roadmap (owner's priorities, set 2026-10-22)
+# 11 — Priority roadmap (owner's priorities, set 2026-10-22)
 
 **Reminder protocol:** at the start of every session the AI shows the OPEN items below (short list) and asks which one to
 work on. Update the status here whenever something moves. Legend: [ ] pending, [~] in progress, [x] done.
@@ -101,10 +101,11 @@ Rules: keep the command-byte protocol working; keep limits/speeds unchanged; tes
   4. Stays stopped (even across a power cycle if the button is held) until a deliberate **reset** (e.g. button released + hold
      Start+Back 2 s); the reset does not move the arm.
 - Visible everywhere: big red banner on the HDMI UI, log line with timestamp and the pose at the moment of the stop.
-- [ ] Safe pose: **owner will provide later** (joint angles, base steps/zero, gripper action: hold / open / keep). Until then
-      Stage 2 is implemented but disabled (stop only). Stored in the config file, NOT in the limits.
-- [ ] Safe-move rules: only slow speeds; shoulder/elbow ordering to avoid dragging the arm through the table; stop-again-on-second-press
-      aborts the move and freezes; never moves the gripper toward an object (see item 0).
+- [x] Safe pose (owner 2026-10-23): **the home pose** (X button pose: shoulder 110, elbow 10, wrist 1 180, wrist 2 95, base step 0),
+      gripper left as it is. Stage 2 is active: after the stop the arm moves there at speed level 2 (all joints and the base
+      together), then holds (`ESTOP_SAFE`). Stored as `homepose` in arm_config.txt, NOT in the limits.
+- [~] Safe-move rules: slow (level 2) [x]; second press aborts the move and freezes [x]; gripper never moved [x];
+      joint ordering (to avoid dragging through the table) not done — all joints move together; tell me an order if needed.
 - [x] (2026-10-23, GPIO22, e-stop task FIFO 60 at 1 kHz, 20 ms debounce, latch, START+BACK 2 s reset, red overlay, "Test the e-stop" on the Safety page — tested from the screen; **button itself not wired/tested yet**) GPIO input with pull-down via the BCM2711 pull-up/down registers (mmap, like the other GPIO code), polled by the e-stop task
       at 1 kHz (or an interrupt via `InterruptAttachEvent` if practical).
 - [ ] Watchdog: if any task misses its heartbeat, the same stop is triggered.
