@@ -1,0 +1,14 @@
+# Build output
+build/
+*.o
+*.d
+
+# Runtime data written by servotest on the Pi
+arm_record.bin
+arm_state.txt
+arm_state.txt.tmp
+
+# Editor / OS clutter
+.DS_Store
+Thumbs.db
+*.swp

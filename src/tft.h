@@ -5,6 +5,7 @@
 #ifndef TFT_DRIVER_H
 #define TFT_DRIVER_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define TFT_WIDTH  320
@@ -41,4 +42,4 @@ void tft_fill_rect(int x, int y, int w, int h, uint16_t color);
 void tft_draw_line(int x, int y, const char *text, int cols, int scale,
                    uint16_t fg, uint16_t bg);
 
-#endif
+#endif /* TFT_DRIVER_H */

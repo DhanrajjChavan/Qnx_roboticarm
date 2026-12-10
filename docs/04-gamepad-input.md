@@ -34,8 +34,10 @@ b17 b18  LT / RT analog
 Stick clicks and Home do not register on these pads.
 
 ## Analog (proportional) control
-Stick/trigger deflection sets a per-axis `gain` (15 %–100 % of the current speed level). Dead zone ±40 of
-128 (`PAD_DEAD`); direction on/off uses hysteresis (on > 55, off < 35). D-pad, `H`, keyboard, serial/UDP and
+Stick/trigger deflection sets a per-axis `gain` (15 %–100 % of the current speed level, `PAD_MIN_GAIN`).
+Dead zone ±40 of 128 (`PAD_DEAD`); direction on/off uses hysteresis (on > 55 `PAD_STICK_ON`, off < 35
+`PAD_STICK_OFF`); triggers press above 110 and release below 60 (`PAD_TRIG_ON` / `PAD_TRIG_OFF`). Report
+offsets and button masks are named `PAD_B_*` / `PAD_BTN_*` in `servotest.c`. D-pad, `H`, keyboard, serial/UDP and
 Auto playback always run at full speed (gain 1). Gains are set in `pad_report()` under `g_lock`; the on/off
 key events still travel through a pipe to the main loop as command bytes.
 

@@ -8,7 +8,7 @@ call C:\Users\Dhanr\qnx800\qnxsdp-env.bat
 cd "D:\CodeLekho\projects\robotic arm\c\servotest"
 make PLATFORM=aarch64le
 ```
-Output: `build\aarch64le-debug\servotest`. Libraries: `-lm -lsocket -lhiddi`. Flags: `-Wall -g -O0 -fno-builtin`.
+Output: `build\aarch64le-debug\servotest` (not committed). `make BUILD_PROFILE=release` gives an `-O2` build. Libraries: `-lm -lsocket -lhiddi`. Flags: `-Wall -g -O0 -fno-builtin`.
 Keep the build warning-free.
 
 From VS Code (`.vscode/tasks.json`): *QNX: build (aarch64le)*, *QNX: deploy to Pi*,
@@ -35,7 +35,7 @@ if it changes (re-flashed SD card), verify before trusting a new one.
 ## Gotchas
 - `pscp` fails with "unable to open" if the old `servotest` is still running: `sudo slay -f servotest` first.
 - Run the program with `sudo` (root) — see [06-pi-system-notes.md](06-pi-system-notes.md).
-- The Windows folder is not a git repo, so there is no history; make a copy before large edits.
+- The project is a git repository (`build/` is git-ignored). Commit or copy before large edits.
 - Do not run the arm-moving program just to "test" while someone is near the arm. Prefer tests that do not
   move servos (speed-level change, `hidprobe`, start/stop).
 

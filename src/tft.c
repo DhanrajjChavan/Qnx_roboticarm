@@ -1,3 +1,10 @@
+/*
+ * tft.c - minimal ILI9341 / ST7789 / ILI9325 SPI TFT driver for QNX io-spi.
+ *
+ * Landscape 320x240, RGB565, text only (built-in 5x7 font). The data/command and
+ * reset lines are driven through callbacks supplied by the caller (see tft.h), so
+ * this file has no GPIO dependency.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>

@@ -63,6 +63,13 @@ gamepad's analog sticks give proportional control.
 
 ## Command line
 ```
-servotest [-d serial_dev | -u udp_port] [-g] [-f record_file]
-  -g   enable USB gamepad(s)      -d  serial port, 115200      -u  UDP port (gamepad bridge)
+servotest [-d serial_dev | -u udp_port] [-g] [-f record_file] [-h]
+  -g   enable USB gamepad(s)      -d  serial port, 115200      -u  UDP port 1..65535 (gamepad bridge)
+  -f   recording file             -h  usage
 ```
+
+## Start-up sequence (`main`)
+`parse_args` → `state_load` → `install_signal_handlers` → `open_input` + `tty_setup` → `init_hardware`
+(GPIO, PCA9685 + restored pose, TFT) → `print_banner` → start threads → `pad_start` (with `-g`) →
+`input_loop` (calls `handleByte`, then `report_action` for console feedback) → orderly shutdown (stop base,
+join threads, save `arm_state.txt` and any pending recording).

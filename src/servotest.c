@@ -1,13 +1,17 @@
 /*
- * QNX robotic arm controller: MANUAL / LEARN / AUTO (loop playback).
- * Target: QNX Neutrino on Raspberry Pi 4.
+ * servotest - QNX robotic arm controller: MANUAL / LEARN / AUTO (loop playback).
  *
- * Build:  qcc -Vgcc_ntoaarch64le -o robot_arm robot_arm.c -lm
- * Run (as root: GPIO mapping + realtime priorities):
- *   ./robot_arm                    commands from stdin
- *   ./robot_arm -d /dev/ser1       commands from a serial port (115200)
- *   ./robot_arm -u 5005            commands from UDP port 5005 (gamepad bridge)
- *   ./robot_arm -u 5005 -f my.bin  also choose the recording file
+ * Target : QNX Neutrino 8.0 on Raspberry Pi 4 Model B (aarch64le).
+ * Build  : make PLATFORM=aarch64le        (see Makefile and docs/03-build-and-deploy.md)
+ * Docs   : docs/README.md is the entry point for the whole project.
+ *
+ * Run as root (GPIO mapping, realtime priorities and /dev/io-hid need it):
+ *   ./servotest                     commands from the terminal (menu-driven)
+ *   ./servotest -g                  also accept USB gamepads (io-hid)
+ *   ./servotest -d /dev/ser1        commands from a serial port (115200 baud)
+ *   ./servotest -u 5005             commands from UDP port 5005 (gamepad bridge)
+ *   ./servotest -u 5005 -f my.bin   also choose the recording file
+ *   ./servotest -h                  print usage
  *
  * MODES
  *   M  MANUAL : drive the arm by hand.
@@ -22,7 +26,8 @@
  *   UPPERCASE = key pressed (start moving), lowercase = key released (stop)
  *   O/P base left/right     W/S shoulder up/down    E/Q elbow up/down
  *   Z/C wrist 1 up/down     A/D wrist 2 cw/ccw      X/V gripper open/close
- *   1..9, 0 = speed level 1..10      H = straight pose
+ *   1..9, 0 = speed level 1..10      + / - = speed up / down one level
+ *   H = straight pose (gripper is left where it is)
  *   M / L / R = mode (uppercase only)
  *   space = stop movement (and leave AUTO)    ? = help + positions
  *   .     = heartbeat (keeps the link watchdog alive)
@@ -30,7 +35,12 @@
  * HARDWARE
  *   Servos : PCA9685 on /dev/i2c1, 0x40
  *   Stepper: DIR/STEP on BCM GPIO17/27 (memory-mapped)
- *   Pot    : ADS1115 on the same I2C bus, 0x48, AIN0
+ *   Pot    : ADS1115 on the same I2C bus, 0x48, AIN0 (display only)
+ *   Display: optional ILI9341 2.8" SPI TFT (see tft.c)
+ *
+ * PERSISTENCE
+ *   arm_state.txt  : speed level, joint angles and base step count (restored at start-up).
+ *   arm_record.bin : the learned path. Joint limits are never stored.
  *
  * RECORDING FORMAT
  *   Joint angles of all 5 axes + base step count, sampled every 20 ms.
@@ -87,6 +97,11 @@
 #define DIR_PIN              17
 #define STEP_PIN             27
 #define BCM2711_GPIO_PHYS    0xFE200000UL
+#define GPIO_MAP_SIZE        0x1000
+#define GPIO_GPSET0          (0x1C / 4)  /* register index: write 1 to drive a pin high */
+#define GPIO_GPCLR0          (0x28 / 4)  /* register index: write 1 to drive a pin low  */
+#define GPIO_FSEL_OUTPUT     1u
+#define GPIO_FSEL_ALT0       4u
 
 /* 2.8" ILI9341 SPI display on SPI0 (CE0). MOSI=GPIO10, SCLK=GPIO11, CS=GPIO8. */
 #define TFT_SPI_DEV          "/dev/io-spi/spi0/dev0"
@@ -94,6 +109,8 @@
 #define TFT_DC_PIN           25      /* header pin 22 */
 #define TFT_RST_PIN          24      /* header pin 18 */
 #define TFT_CHIP             TFT_ILI9341   /* or TFT_ST7789 */
+#define SPI0_FIRST_PIN       8       /* GPIO8..11 = CE0, MISO, MOSI, SCLK (ALT0) */
+#define SPI0_LAST_PIN        11
 
 #define FEEDBACK_ADC_MIN     0
 #define FEEDBACK_ADC_MAX     26400
@@ -168,21 +185,26 @@ enum { AX_SHOULDER, AX_ELBOW, AX_WRIST1, AX_WRIST2, AX_GRIPPER, AXIS_COUNT };
 
 typedef struct {
     const char *name;
-    float minAngle, maxAngle, home;
-    float maxSpeed;
-    float pos, vel;
-    int   dir;
-    bool  seeking;
+    float minAngle, maxAngle;  /* hard limits, degrees */
+    float home;                /* straight-pose angle */
+    float maxSpeed;            /* deg/s at speed level 10 */
+    float pos, vel;            /* current angle (deg) and velocity (deg/s) */
+    int   dir;                 /* -1 / 0 / +1 while a key is held */
+    bool  seeking;             /* moving to `target` (straight pose / playback start) */
     float target;
     float gain;                /* 0..1 share of full speed (analog stick/trigger deflection) */
 } Axis;
 
+#define AXIS_INIT(nm, lo, hi, hm, dps) \
+    { .name = (nm), .minAngle = (lo), .maxAngle = (hi), .home = (hm), .maxSpeed = (dps), \
+      .pos = (hm), .vel = 0, .dir = 0, .seeking = false, .target = 0, .gain = 1.0f }
+
 static Axis axes[AXIS_COUNT] = {
-    {"Shoulder", SHOULDER_MIN, SHOULDER_MAX, SHOULDER_HOME, SHOULDER_MAX_DPS, SHOULDER_HOME, 0, 0, false, 0},
-    {"Elbow",    ELBOW_L_MIN,  ELBOW_L_MAX,  ELBOW_HOME,    ELBOW_MAX_DPS,    ELBOW_HOME,    0, 0, false, 0},
-    {"Wrist 1",  WRIST1_MIN,   WRIST1_MAX,   WRIST1_HOME,   WRIST1_MAX_DPS,   WRIST1_HOME,   0, 0, false, 0},
-    {"Wrist 2",  WRIST2_MIN,   WRIST2_MAX,   WRIST2_HOME,   WRIST2_MAX_DPS,   WRIST2_HOME,   0, 0, false, 0},
-    {"Gripper",  GRIPPER_MIN,  GRIPPER_MAX,  GRIPPER_START, GRIPPER_MAX_DPS,  GRIPPER_START, 0, 0, false, 0},
+    [AX_SHOULDER] = AXIS_INIT("Shoulder", SHOULDER_MIN, SHOULDER_MAX, SHOULDER_HOME, SHOULDER_MAX_DPS),
+    [AX_ELBOW]    = AXIS_INIT("Elbow",    ELBOW_L_MIN,  ELBOW_L_MAX,  ELBOW_HOME,    ELBOW_MAX_DPS),
+    [AX_WRIST1]   = AXIS_INIT("Wrist 1",  WRIST1_MIN,   WRIST1_MAX,   WRIST1_HOME,   WRIST1_MAX_DPS),
+    [AX_WRIST2]   = AXIS_INIT("Wrist 2",  WRIST2_MIN,   WRIST2_MAX,   WRIST2_HOME,   WRIST2_MAX_DPS),
+    [AX_GRIPPER]  = AXIS_INIT("Gripper",  GRIPPER_MIN,  GRIPPER_MAX,  GRIPPER_START, GRIPPER_MAX_DPS),
 };
 
 typedef struct { char key; int axis; int dir; } KeyBinding;
@@ -255,34 +277,31 @@ static void ts_add_ns(struct timespec *t, long ns)
     while (t->tv_nsec >= 1000000000L) { t->tv_nsec -= 1000000000L; t->tv_sec++; }
 }
 
-/* ---------------- GPIO ---------------- */
+/* ---------------- GPIO (memory-mapped BCM2711) ---------------- */
 static int gpio_init(void)
 {
-    void *p = mmap_device_memory(NULL, 0x1000, PROT_READ | PROT_WRITE | PROT_NOCACHE,
+    void *p = mmap_device_memory(NULL, GPIO_MAP_SIZE, PROT_READ | PROT_WRITE | PROT_NOCACHE,
                                  0, BCM2711_GPIO_PHYS);
     if (p == MAP_FAILED) return -1;
     gpio = (volatile uint32_t *)p;
     return 0;
 }
 
-static void gpio_set_output(int pin)
+/* Each GPFSELn register holds 3 function bits for 10 pins. */
+static void gpio_set_function(int pin, uint32_t fsel)
 {
     volatile uint32_t *r = gpio + (pin / 10);
     uint32_t sh = (uint32_t)(pin % 10) * 3;
-    *r = (*r & ~(7u << sh)) | (1u << sh);
+    *r = (*r & ~(7u << sh)) | (fsel << sh);
 }
 
-static void gpio_set_alt0(int pin)      /* function ALT0 = 0b100 (SPI0 on GPIO7..11) */
-{
-    volatile uint32_t *r = gpio + (pin / 10);
-    uint32_t sh = (uint32_t)(pin % 10) * 3;
-    *r = (*r & ~(7u << sh)) | (4u << sh);
-}
+static void gpio_set_output(int pin) { gpio_set_function(pin, GPIO_FSEL_OUTPUT); }
+static void gpio_set_alt0(int pin)   { gpio_set_function(pin, GPIO_FSEL_ALT0); }
 
 static inline void gpio_write(int pin, int v)
 {
-    if (v) gpio[0x1C / 4] = 1u << pin;
-    else   gpio[0x28 / 4] = 1u << pin;
+    if (v) gpio[GPIO_GPSET0] = 1u << pin;
+    else   gpio[GPIO_GPCLR0] = 1u << pin;
 }
 
 /* ---------------- I2C ---------------- */
@@ -821,7 +840,8 @@ static void printHelp(void)
     puts("O/P = Base left/right     W/S = Shoulder up/down");
     puts("E/Q = Elbow up/down       Z/C = Wrist 1 up/down");
     puts("A/D = Wrist 2 cw/ccw      X/V = Gripper open/close");
-    puts("1-9,0 = Speed level 1-10  H = Straight pose");
+    puts("1-9,0 = Speed level 1-10  +/- = Speed up/down");
+    puts("H = Straight pose (gripper unchanged)");
     puts("Space = Stop (and leave Run)   ? = Help + positions");
 }
 
@@ -1157,18 +1177,50 @@ static int open_udp(int port)
 }
 
 /* ---------------- USB gamepad (HID via io-hid) ----------------
- * Layout of the supported pad (vendor 0x2563, product 0x057a), 27-byte input report:
+ * Both supported pads send the same 27-byte input report:
  *   b0  buttons: 01 left, 02 bottom, 04 right, 08 top, 10 LB, 20 RB, 40 LT, 80 RT
  *   b1  buttons: 01 Back, 02 Start
- *   b2  D-pad hat (0 up, 2 right, 4 down, 6 left, 8 none)
+ *   b2  D-pad hat (0 up, 2 right, 4 down, 6 left, 8 none; 15 = none on the HORI pad)
  *   b3 b4 left stick X,Y   b5 b6 right stick X,Y (0x80 = centre, 0 = left/up)
  *   b17 b18  LT / RT analog
  * It is turned into the same bytes the keyboard sends (uppercase = down, lowercase = up)
  * and fed to the main loop through a pipe. */
-#define PAD_VID   0x2563
+#define PAD_VID   0x2563        /* ShanWan / Cosmic Byte Ares */
 #define PAD_PID   0x057a
 #define PAD2_VID  0x0d22        /* HORI gamepad, same 27-byte report layout (checked with hidprobe) */
 #define PAD2_PID  0x0c31
+
+/* Report byte offsets */
+#define PAD_B_BUTTONS0       0
+#define PAD_B_BUTTONS1       1
+#define PAD_B_HAT            2
+#define PAD_B_LX             3
+#define PAD_B_LY             4
+#define PAD_B_RX             5
+#define PAD_B_RY             6
+#define PAD_B_LT             17
+#define PAD_B_RT             18
+#define PAD_REPORT_MIN_LEN   19
+
+/* Button masks */
+#define PAD_BTN_BOTTOM       0x02      /* byte 0 */
+#define PAD_BTN_RIGHT        0x04
+#define PAD_BTN_TOP          0x08
+#define PAD_BTN_LB           0x10
+#define PAD_BTN_RB           0x20
+#define PAD_BTN_BACK         0x01      /* byte 1 */
+#define PAD_BTN_START        0x02
+
+/* Thresholds (stick values are -128..127 around centre, triggers 0..255) */
+#define PAD_AXIS_FULL        127
+#define PAD_DEAD             40        /* analog dead zone for the speed gain */
+#define PAD_STICK_ON         55        /* direction hysteresis: press above ... */
+#define PAD_STICK_OFF        35        /* ... release below */
+#define PAD_TRIG_ON          110
+#define PAD_TRIG_OFF         60
+#define PAD_MIN_GAIN         0.15f     /* slowest analog speed = 15 % of the level */
+#define PAD_HEARTBEAT_MS     100       /* feed the link watchdog this often while a key is held */
+#define PAD_KEYS             26        /* padHeld[] is indexed by key letter 'A'..'Z' */
 
 static bool pad_supported(uint16_t vid, uint16_t pid)
 {
@@ -1177,102 +1229,107 @@ static bool pad_supported(uint16_t vid, uint16_t pid)
 
 static bool usePad = false;
 static int  padPipe[2] = { -1, -1 };
-static bool padHeld[26];                 /* indexed by key letter 'A'..'Z' */
+static bool padHeld[PAD_KEYS];
 static uint8_t padPrev0, padPrev1;
 static uint64_t padBeat;
+
+static bool pad_in_menu(Menu m) { return m == MENU_MAIN || m == MENU_AUTO; }
 
 static void pad_emit(char c)
 {
     if (padPipe[1] >= 0) { ssize_t r = write(padPipe[1], &c, 1); (void)r; }
 }
 
-static void pad_key(char key, bool want)
+/* Press/release a virtual key; only changes are sent. Presses are dropped inside menus. */
+static void pad_key(char key, bool want, Menu m)
 {
     bool *h = &padHeld[key - 'A'];
     if (want == *h) return;
-    if (want) {
-        Menu m = menu;                                   /* movement only outside the menus */
-        if (m == MENU_MAIN || m == MENU_AUTO) return;
-    }
+    if (want && pad_in_menu(m)) return;                  /* movement only outside the menus */
     *h = want;
     pad_emit(want ? key : (char)tolower((unsigned char)key));
 }
 
-/* Stick direction with hysteresis: on above 55, off below 35 (of 128) */
+/* Stick direction with hysteresis */
 static bool pad_dir(char key, int v, int dir)
 {
     int d = v * dir;
-    return padHeld[key - 'A'] ? d > 35 : d > 55;
+    return padHeld[key - 'A'] ? d > PAD_STICK_OFF : d > PAD_STICK_ON;
 }
 
 /* Analog deflection -> share of full speed. Inside the dead zone it is 1 so that
  * non-analog moves (straight pose) still run at full speed. */
-#define PAD_DEAD   40
 static float pad_gain(int v, int full)
 {
     int a = abs(v);
     if (a <= PAD_DEAD) return 1.0f;
     float g = (float)(a - PAD_DEAD) / (float)(full - PAD_DEAD);
-    return g > 1.0f ? 1.0f : g < 0.15f ? 0.15f : g;
+    return g > 1.0f ? 1.0f : g < PAD_MIN_GAIN ? PAD_MIN_GAIN : g;
 }
 
 static void pad_release_all(void)
 {
-    for (char k = 'A'; k <= 'Z'; ++k) pad_key(k, false);
+    for (char k = 'A'; k <= 'Z'; ++k) pad_key(k, false, MENU_NONE);
 }
 
+/* io-hid callback: one input report (~125 Hz) */
 static void pad_report(struct hidd_connection *c, struct hidd_report *h, void *data,
                        uint32_t len, uint32_t flags, void *user)
 {
     const uint8_t *b = data;
     (void)c; (void)h; (void)flags; (void)user;
-    if (len < 19) return;
+    if (len < PAD_REPORT_MIN_LEN) return;
 
-    int lx = b[3] - 128, ly = b[4] - 128, rx = b[5] - 128, ry = b[6] - 128;
-    int hat = b[2] & 0x0F;
+    int lx = b[PAD_B_LX] - 128, ly = b[PAD_B_LY] - 128;
+    int rx = b[PAD_B_RX] - 128, ry = b[PAD_B_RY] - 128;
+    int hat = b[PAD_B_HAT] & 0x0F;
+    uint8_t lt = b[PAD_B_LT], rt = b[PAD_B_RT];
+    Menu m;
 
     pthread_mutex_lock(&g_lock);                 /* stick/trigger deflection sets the speed */
+    m = menu;
     if (mode != MODE_AUTO) {
-        baseGain = pad_gain(lx, 127);
-        axes[AX_SHOULDER].gain = pad_gain(ly, 127);
-        axes[AX_ELBOW].gain    = pad_gain(ry, 127);
-        axes[AX_WRIST2].gain   = pad_gain(rx, 127);
+        baseGain = pad_gain(lx, PAD_AXIS_FULL);
+        axes[AX_SHOULDER].gain = pad_gain(ly, PAD_AXIS_FULL);
+        axes[AX_ELBOW].gain    = pad_gain(ry, PAD_AXIS_FULL);
+        axes[AX_WRIST2].gain   = pad_gain(rx, PAD_AXIS_FULL);
         axes[AX_WRIST1].gain   = 1.0f;           /* D-pad: full speed */
-        axes[AX_GRIPPER].gain  = b[18] > 110 ? pad_gain(b[18] / 2, 127) : pad_gain(b[17] / 2, 127);
+        axes[AX_GRIPPER].gain  = rt > PAD_TRIG_ON ? pad_gain(rt / 2, PAD_AXIS_FULL)
+                                                  : pad_gain(lt / 2, PAD_AXIS_FULL);
     }
     pthread_mutex_unlock(&g_lock);
 
-    pad_key('O', pad_dir('O', lx, -1));          /* left stick: base, shoulder */
-    pad_key('P', pad_dir('P', lx, +1));
-    pad_key('W', pad_dir('W', ly, -1));
-    pad_key('S', pad_dir('S', ly, +1));
-    pad_key('E', pad_dir('E', ry, -1));          /* right stick: elbow, wrist 2 */
-    pad_key('Q', pad_dir('Q', ry, +1));
-    pad_key('A', pad_dir('A', rx, +1));
-    pad_key('D', pad_dir('D', rx, -1));
-    pad_key('Z', hat == 0 || hat == 1 || hat == 7);   /* D-pad: wrist 1 */
-    pad_key('C', hat == 3 || hat == 4 || hat == 5);
-    pad_key('X', b[18] > (padHeld['X' - 'A'] ? 60 : 110));   /* RT opens the gripper */
-    pad_key('V', b[17] > (padHeld['V' - 'A'] ? 60 : 110));   /* LT closes it */
+    pad_key('O', pad_dir('O', lx, -1), m);       /* left stick: base, shoulder */
+    pad_key('P', pad_dir('P', lx, +1), m);
+    pad_key('W', pad_dir('W', ly, -1), m);
+    pad_key('S', pad_dir('S', ly, +1), m);
+    pad_key('E', pad_dir('E', ry, -1), m);       /* right stick: elbow, wrist 2 */
+    pad_key('Q', pad_dir('Q', ry, +1), m);
+    pad_key('A', pad_dir('A', rx, +1), m);
+    pad_key('D', pad_dir('D', rx, -1), m);
+    pad_key('Z', hat == 0 || hat == 1 || hat == 7, m);      /* D-pad: wrist 1 */
+    pad_key('C', hat == 3 || hat == 4 || hat == 5, m);
+    pad_key('X', rt > (padHeld['X' - 'A'] ? PAD_TRIG_OFF : PAD_TRIG_ON), m);   /* RT opens the gripper */
+    pad_key('V', lt > (padHeld['V' - 'A'] ? PAD_TRIG_OFF : PAD_TRIG_ON), m);   /* LT closes it */
 
-    uint8_t r0 = b[0] & ~padPrev0, r1 = b[1] & ~padPrev1;    /* buttons pressed just now */
-    padPrev0 = b[0];
-    padPrev1 = b[1];
-    Menu m = menu;
-    bool inMenu = (m == MENU_MAIN || m == MENU_AUTO);
-    if ((r0 & 0x02) && inMenu)  pad_emit('1');               /* bottom: Manual / Learn */
-    if ((r0 & 0x04) && inMenu)  pad_emit('2');               /* right: Auto / Execute */
-    if ((r0 & 0x08) && !inMenu) pad_emit('H');               /* top: straight pose */
-    if ((r0 & 0x10) && !inMenu) pad_emit('-');               /* LB: slower */
-    if ((r0 & 0x20) && !inMenu) pad_emit('+');               /* RB: faster */
-    if (r1 & 0x01) pad_emit(m == MENU_NONE ? 'M' : 'B');     /* Back */
-    if (r1 & 0x02) pad_emit(' ');                            /* Start: stop */
+    /* Buttons pressed since the previous report */
+    uint8_t r0 = b[PAD_B_BUTTONS0] & ~padPrev0, r1 = b[PAD_B_BUTTONS1] & ~padPrev1;
+    padPrev0 = b[PAD_B_BUTTONS0];
+    padPrev1 = b[PAD_B_BUTTONS1];
+    bool inMenu = pad_in_menu(m);
+    if ((r0 & PAD_BTN_BOTTOM) && inMenu)  pad_emit('1');     /* Manual / Learn */
+    if ((r0 & PAD_BTN_RIGHT)  && inMenu)  pad_emit('2');     /* Auto / Execute */
+    if ((r0 & PAD_BTN_TOP)    && !inMenu) pad_emit('H');     /* straight pose */
+    if ((r0 & PAD_BTN_LB)     && !inMenu) pad_emit('-');     /* slower */
+    if ((r0 & PAD_BTN_RB)     && !inMenu) pad_emit('+');     /* faster */
+    if (r1 & PAD_BTN_BACK)  pad_emit(m == MENU_NONE ? 'M' : 'B');
+    if (r1 & PAD_BTN_START) pad_emit(' ');                   /* stop */
 
     bool any = false;
-    for (int i = 0; i < 26; ++i) any |= padHeld[i];
+    for (int i = 0; i < PAD_KEYS; ++i) any |= padHeld[i];
     if (any) {                                               /* keep the link watchdog fed */
         uint64_t now = now_ms();
-        if (now - padBeat >= 100) { pad_emit('.'); padBeat = now; }
+        if (now - padBeat >= PAD_HEARTBEAT_MS) { pad_emit('.'); padBeat = now; }
     }
 }
 
@@ -1295,7 +1352,7 @@ static void pad_insert(struct hidd_connection *c, hidd_device_instance_t *d)
         uint16_t len = 0;
         if (hidd_get_report_instance(cols[0], ri, HID_INPUT_REPORT, &r)) break;
         hidd_report_len(r, &len);
-        if (len >= 19 && hidd_report_attach(c, d, r, 0, 0, &rep) == 0) attached++;
+        if (len >= PAD_REPORT_MIN_LEN && hidd_report_attach(c, d, r, 0, 0, &rep) == 0) attached++;
     }
     if (attached)
         puts("Gamepad connected: left stick = base/shoulder, right stick = elbow/wrist 2, "
@@ -1329,54 +1386,84 @@ static int pad_start(void)
     return hidd_connect(&parm, &conn);
 }
 
-int main(int argc, char **argv)
-{
-    int in_fd = STDIN_FILENO, opt;
-    bool is_device = false, is_socket = false;
-    const char *dev = NULL;
-    int udp_port = 0;
-    struct termios saved;
-    pthread_t th_step, th_ctrl, th_tft, th_state;
+/* ---------------- Start-up / shutdown ---------------- */
+typedef struct {
+    const char *serialDev;      /* -d */
+    int         udpPort;        /* -u, 0 = not used */
+} Options;
 
-    while ((opt = getopt(argc, argv, "d:u:f:g")) != -1) {
+static void usage(FILE *out, const char *prog)
+{
+    fprintf(out,
+            "usage: %s [-d serial_dev | -u udp_port] [-g] [-f record_file] [-h]\n"
+            "  -d dev   read commands from a serial port (115200 baud)\n"
+            "  -u port  read commands from a UDP port (gamepad bridge)\n"
+            "  -g       enable USB gamepads (io-hid)\n"
+            "  -f file  recording file (default %s)\n"
+            "  -h       show this help\n"
+            "With neither -d nor -u, commands come from the terminal.\n",
+            prog, DEFAULT_RECORD_FILE);
+}
+
+/* Returns -1 to continue, otherwise the exit status for main(). */
+static int parse_args(int argc, char **argv, Options *o)
+{
+    int opt;
+    memset(o, 0, sizeof(*o));
+    while ((opt = getopt(argc, argv, "d:u:f:gh")) != -1) {
         switch (opt) {
-        case 'd': dev = optarg; break;
-        case 'u': udp_port = atoi(optarg); break;
+        case 'd': o->serialDev = optarg; break;
+        case 'u': {
+            char *end;
+            long p = strtol(optarg, &end, 10);
+            if (*optarg == '\0' || *end != '\0' || p < 1 || p > 65535) {
+                fprintf(stderr, "Invalid UDP port '%s' (expected 1..65535)\n", optarg);
+                return EXIT_FAILURE;
+            }
+            o->udpPort = (int)p;
+            break;
+        }
         case 'f': recordFile = optarg; break;
         case 'g': usePad = true; break;
-        default:
-            fprintf(stderr, "usage: %s [-d serial_dev | -u udp_port] [-g] [-f record_file]\n", argv[0]);
-            return EXIT_FAILURE;
+        case 'h': usage(stdout, argv[0]); return EXIT_SUCCESS;
+        default:  usage(stderr, argv[0]); return EXIT_FAILURE;
         }
     }
+    return -1;
+}
 
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    for (int i = 0; i < AXIS_COUNT; ++i) axes[i].gain = 1.0f;
-    bool stateRestored = state_load();
-
+static void install_signal_handlers(void)
+{
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_signal;               /* no SA_RESTART: read() returns on Ctrl+C */
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
+}
 
-    if (udp_port) {
-        in_fd = open_udp(udp_port);
-        if (in_fd < 0) { perror("udp socket"); return EXIT_FAILURE; }
-        is_socket = true;
-    } else if (dev) {
-        in_fd = open(dev, O_RDWR | O_NOCTTY);
-        if (in_fd < 0) { perror(dev); return EXIT_FAILURE; }
-        is_device = true;
+/* Opens the command source. Returns the fd, or -1 after printing an error. */
+static int open_input(const Options *o, bool *isDevice, bool *isSocket)
+{
+    int fd = STDIN_FILENO;
+    *isDevice = *isSocket = false;
+    if (o->udpPort) {
+        fd = open_udp(o->udpPort);
+        if (fd < 0) { perror("udp socket"); return -1; }
+        *isSocket = true;
+    } else if (o->serialDev) {
+        fd = open(o->serialDev, O_RDWR | O_NOCTTY);
+        if (fd < 0) { perror(o->serialDev); return -1; }
+        *isDevice = true;
     }
-    memset(&saved, 0, sizeof(saved));
-    tty_setup(in_fd, &saved, is_device);
-    ttyKeys = isatty(in_fd) && !is_device;
-    if (ttyKeys) menu = MENU_MAIN;
+    return fd;
+}
 
+/* GPIO (fatal if it fails), servo driver, display. Servos are driven to the restored pose. */
+static bool init_hardware(void)
+{
     if (gpio_init() != 0) {
         perror("GPIO mmap (run as root)");
-        return EXIT_FAILURE;
+        return false;
     }
     gpio_set_output(DIR_PIN);
     gpio_set_output(STEP_PIN);
@@ -1394,13 +1481,15 @@ int main(int argc, char **argv)
 
     gpio_set_output(TFT_DC_PIN);
     gpio_set_output(TFT_RST_PIN);
-    for (int p = 8; p <= 11; ++p) gpio_set_alt0(p);
-    {
-        int trc = tft_init(TFT_SPI_DEV, TFT_SPI_HZ, tft_dc_pin, tft_rst_pin, TFT_CHIP);
-        if (trc) fprintf(stderr, "TFT display unavailable (%s): %s\n", TFT_SPI_DEV, strerror(trc));
-        else tftReady = true;
-    }
+    for (int p = SPI0_FIRST_PIN; p <= SPI0_LAST_PIN; ++p) gpio_set_alt0(p);
+    int trc = tft_init(TFT_SPI_DEV, TFT_SPI_HZ, tft_dc_pin, tft_rst_pin, TFT_CHIP);
+    if (trc) fprintf(stderr, "TFT display unavailable (%s): %s\n", TFT_SPI_DEV, strerror(trc));
+    else tftReady = true;
+    return true;
+}
 
+static void print_banner(bool stateRestored)
+{
     puts("\n====================================");
     puts(" QNX ROBOTIC ARM - MANUAL/LEARN/AUTO");
     puts("====================================");
@@ -1417,30 +1506,47 @@ int main(int argc, char **argv)
                stateFile, speedLevel, baseSteps);
     puts("Note: the base position is restored from the last run. Do not turn the base by hand\n"
          "while the program is off, or recordings will be offset.");
+}
 
-    if (ttyKeys) printMenu(MENU_MAIN);
-    lastRxMs = now_ms();
-    start_thread(&th_step, stepper_thread, PRIO_STEPPER, "stepper");
-    start_thread(&th_ctrl, control_thread, PRIO_CONTROL, "control");
-    pthread_create(&th_state, NULL, persist_thread, NULL);
-    if (tftReady && pthread_create(&th_tft, NULL, display_thread, NULL) != 0) {
-        fprintf(stderr, "Could not start display thread\n");
-        tft_close();
-        tftReady = false;
+/* Console feedback for one processed command byte. */
+static void report_action(Action act, char c, int level, uint32_t cnt, Menu mn)
+{
+    switch (act) {
+    case ACT_HELP:    printHelp(); showPositions(); break;
+    case ACT_SPEED:   printf("Speed level %d / %d\n", level, SPEED_LEVEL_MAX); break;
+    case ACT_HOME:    puts("Moving to straight pose"); break;
+    case ACT_UNKNOWN: printf("Unknown command '%c'. Send ? for help.\n", c); break;
+    case ACT_MENU:    printMenu(mn); break;
+    case ACT_MANUAL:
+        puts(ttyKeys ? "MANUAL mode: move with keys.  B = back to menu" : "MANUAL mode");
+        break;
+    case ACT_LEARN:
+        puts(ttyKeys ? "LEARN mode: move the arm with keys, everything is recorded.  B = finish and save"
+                     : "LEARN mode: move the arm by hand, everything is recorded. "
+                       "M = finish and save, R = finish and run.");
+        break;
+    case ACT_AUTO:
+        printf("AUTO mode: replaying %u samples in a loop. %s to stop.\n",
+               (unsigned)cnt, ttyKeys ? "Space or B" : "Space or M");
+        break;
+    case ACT_NO_REC:
+        puts(ttyKeys ? "Nothing recorded yet: choose Learn first."
+                     : "Nothing recorded yet: press L, move the arm, then M or R.");
+        break;
+    default: break;
     }
+}
 
-    if (usePad) {
-        int prc = pad_start();
-        if (prc) fprintf(stderr, "Gamepad unavailable: %s\n", strerror(prc));
-    }
-
+/* Main input loop: reads bytes from the command source and the gamepad pipe. */
+static void input_loop(int inFd, bool isSocket)
+{
     while (running) {
         unsigned char buf[64];
-        int rfd = in_fd;
+        int rfd = inFd;
         bool fromPad = false;
 
         if (padPipe[0] >= 0) {
-            struct pollfd pf[2] = { { in_fd, POLLIN, 0 }, { padPipe[0], POLLIN, 0 } };
+            struct pollfd pf[2] = { { inFd, POLLIN, 0 }, { padPipe[0], POLLIN, 0 } };
             if (poll(pf, 2, -1) < 0) {
                 if (errno == EINTR) continue;
                 perror("poll");
@@ -1457,7 +1563,7 @@ int main(int argc, char **argv)
             break;
         }
         if (n == 0) {
-            if (fromPad || isatty(in_fd) || is_socket) continue;
+            if (fromPad || isatty(inFd) || isSocket) continue;
             break;                                 /* EOF on a pipe/file */
         }
 
@@ -1474,25 +1580,56 @@ int main(int argc, char **argv)
             Menu mn = menu;
             pthread_mutex_unlock(&g_lock);
 
-            switch (act) {
-            case ACT_HELP:    printHelp(); showPositions(); break;
-            case ACT_SPEED:   printf("Speed level %d / %d\n", level, SPEED_LEVEL_MAX); break;
-            case ACT_HOME:    puts("Moving to straight pose"); break;
-            case ACT_UNKNOWN: printf("Unknown command '%c'. Send ? for help.\n", c); break;
-            case ACT_MENU:    printMenu(mn); break;
-            case ACT_MANUAL:  puts(ttyKeys ? "MANUAL mode: move with keys.  B = back to menu" : "MANUAL mode"); break;
-            case ACT_LEARN:   puts(ttyKeys ? "LEARN mode: move the arm with keys, everything is recorded.  B = finish and save"
-                                           : "LEARN mode: move the arm by hand, everything is recorded. "
-                                             "M = finish and save, R = finish and run."); break;
-            case ACT_AUTO:    printf("AUTO mode: replaying %u samples in a loop. "
-                                     "%s to stop.\n", (unsigned)cnt, ttyKeys ? "Space or B" : "Space or M"); break;
-            case ACT_NO_REC:  puts(ttyKeys ? "Nothing recorded yet: choose Learn first."
-                                           : "Nothing recorded yet: press L, move the arm, then M or R."); break;
-            default: break;
-            }
+            report_action(act, c, level, cnt, mn);
             doSaveIfRequested();
         }
     }
+}
+
+int main(int argc, char **argv)
+{
+    Options opt;
+    int inFd;
+    bool isDevice, isSocket, persistStarted;
+    struct termios saved;
+    pthread_t th_step, th_ctrl, th_tft, th_state;
+
+    int rc = parse_args(argc, argv, &opt);
+    if (rc >= 0) return rc;
+
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    bool stateRestored = state_load();
+    install_signal_handlers();
+
+    inFd = open_input(&opt, &isDevice, &isSocket);
+    if (inFd < 0) return EXIT_FAILURE;
+    memset(&saved, 0, sizeof(saved));
+    tty_setup(inFd, &saved, isDevice);
+    ttyKeys = isatty(inFd) && !isDevice;
+    if (ttyKeys) menu = MENU_MAIN;
+
+    if (!init_hardware()) return EXIT_FAILURE;
+    print_banner(stateRestored);
+
+    if (ttyKeys) printMenu(MENU_MAIN);
+    lastRxMs = now_ms();
+    start_thread(&th_step, stepper_thread, PRIO_STEPPER, "stepper");
+    start_thread(&th_ctrl, control_thread, PRIO_CONTROL, "control");
+    persistStarted = pthread_create(&th_state, NULL, persist_thread, NULL) == 0;
+    if (!persistStarted)
+        fprintf(stderr, "Could not start settings thread; settings are saved on exit only\n");
+    if (tftReady && pthread_create(&th_tft, NULL, display_thread, NULL) != 0) {
+        fprintf(stderr, "Could not start display thread\n");
+        tft_close();
+        tftReady = false;
+    }
+
+    if (usePad) {
+        int prc = pad_start();
+        if (prc) fprintf(stderr, "Gamepad unavailable: %s\n", strerror(prc));
+    }
+
+    input_loop(inFd, isSocket);
 
     /* Shutdown: stop the stepper, servos keep holding their last pulse */
     running = 0;
@@ -1504,12 +1641,12 @@ int main(int argc, char **argv)
     pthread_mutex_unlock(&g_lock);
     pthread_join(th_ctrl, NULL);
     pthread_join(th_step, NULL);
-    pthread_join(th_state, NULL);
-    {
-        StateSnap last;
-        state_snapshot(&last);
-        if (state_save(&last)) printf("Could not save settings to %s\n", stateFile);
-    }
+    if (persistStarted) pthread_join(th_state, NULL);
+
+    StateSnap last;
+    state_snapshot(&last);
+    if (state_save(&last)) printf("Could not save settings to %s\n", stateFile);
+
     if (tftReady) {
         pthread_join(th_tft, NULL);
         tft_draw_line(TFT_X0, 14 * 16, "PROGRAM STOPPED", TFT_COLS, 2, TFT_RED, TFT_BLACK);
@@ -1517,7 +1654,7 @@ int main(int argc, char **argv)
     }
     doSaveIfRequested();
 
-    if (isatty(in_fd)) tcsetattr(in_fd, TCSANOW, &saved);
+    if (isatty(inFd)) tcsetattr(inFd, TCSANOW, &saved);
     if (g_i2c >= 0) close(g_i2c);
     return EXIT_SUCCESS;
 }

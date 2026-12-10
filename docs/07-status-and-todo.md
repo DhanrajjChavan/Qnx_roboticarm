@@ -1,6 +1,6 @@
 # 07 — Status and to-do
 
-_Last updated: 2026-10-12._
+_Last updated: 2026-12-10._
 
 ## Works (verified)
 - Cross-build on Windows, deploy and run on the Pi.
@@ -13,6 +13,13 @@ _Last updated: 2026-10-12._
 - Mapping of the HORI pad specifically (same layout as the Cosmic Byte, only report capture verified).
 - Gamepad-driven Learn / Auto flow end to end.
 - Restoring the saved pose at start-up without a visible jump.
+
+## Code clean-up of 2026-12-10 (needs a build + run check on the Pi)
+Readability refactor with no intended behaviour change: named constants for GPIO registers and gamepad
+report fields, designated initialisers for the axis table, `main()` split into helpers, `-h` option and UDP
+port validation, gamepad callback now reads `menu` under `g_lock`, `+`/`-` added to the help text, root
+`README.md`, `.gitignore`, build output removed from git. Only checked with a host syntax check against stub
+QNX headers, because `qcc` was not available. **Rebuild with `make` and do a non-moving start/stop test.**
 
 ## Known problems
 - **TFT display stays white.** The ILI9341 ID register read returns nothing → Pi-to-display wiring is the

@@ -24,14 +24,17 @@ its settings across restarts. Code is edited and cross-compiled on Windows and c
 ## Repository layout
 ```
 servotest/
-  src/servotest.c   main program (~1500 lines): motion, modes, gamepad, persistence, display thread
+  README.md         project overview (GitHub front page)
+  src/servotest.c   main program (~1600 lines): motion, modes, gamepad, persistence, display thread
   src/tft.c, tft.h  ILI9341 SPI display driver (text only)
   Makefile          QNX build (qcc), default PLATFORM=aarch64le
   .vscode/tasks.json  build / deploy / run tasks
+  .gitignore        ignores build/ and the runtime data files
   docs/             this documentation
-  build/            compiler output (generated)
+  build/            compiler output (generated, not tracked in git)
 ```
-(The Windows folder is `D:\CodeLekho\projects\robotic arm\c\servotest`. It is not a git repository.)
+(The Windows folder is `D:\CodeLekho\projects\robotic arm\c\servotest`. The project is a git repository;
+build output is not committed.)
 
 ## Tech stack at a glance
 - Language: C (GNU C, QNX `qcc`), no external libraries beyond QNX: `-lm -lsocket -lhiddi`

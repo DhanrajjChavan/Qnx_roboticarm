@@ -7,7 +7,7 @@ Read [README.md](README.md) first. These rules apply to any LLM or tool editing 
    `*_MAX_DPS`, `BASE_*`) unless the owner asks for exactly that change. Limits are also never persisted.
 2. **The arm is physical.** Do not start `servotest` on the Pi for experiments that move servos unless the
    owner says the arm area is clear. Prefer non-moving checks (speed-level change, `hidprobe`, logs).
-3. **Back up before large edits** — there is no git repo. Copy `src/servotest.c` somewhere safe first.
+3. **Back up before large edits** — commit to git (or copy `src/servotest.c` somewhere safe) first.
 4. **Do not edit `/` (IFS) on the Pi expecting it to persist**; persistent config is under `/usr/etc`.
    Back up any system file before editing (`.bak` next to it) and tell the owner what you changed.
 5. **Don't expose or reuse credentials** beyond this project's Pi.
@@ -33,4 +33,5 @@ Read [README.md](README.md) first. These rules apply to any LLM or tool editing 
 ## Handy facts for quick orientation
 - Entry point: `main()` at the end of `servotest.c`. Gamepad code: `pad_*` functions. Persistence:
   `state_*` and `persist_thread`. Motion: `updateAxis`, `rampBase`, `autoControl`. Commands: `handleByte`.
+- Start-up helpers: `parse_args`, `open_input`, `init_hardware`, `print_banner`, `input_loop`, `report_action`.
 - Owner is building step by step and prefers short, plain-language summaries.
